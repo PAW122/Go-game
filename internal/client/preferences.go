@@ -12,15 +12,17 @@ import (
 const defaultVolume = 0.8
 
 type preferences struct {
-	bindings controls.Bindings
-	volume   float32
-	showFPS  bool
+	bindings       controls.Bindings
+	volume         float32
+	showFPS        bool
+	showEnemyPaths bool
 }
 
 type savedPreferences struct {
-	Bindings map[string]int32 `json:"bindings"`
-	Volume   *float32         `json:"music_volume"`
-	ShowFPS  bool             `json:"show_fps"`
+	Bindings       map[string]int32 `json:"bindings"`
+	Volume         *float32         `json:"music_volume"`
+	ShowFPS        bool             `json:"show_fps"`
+	ShowEnemyPaths bool             `json:"show_enemy_paths,omitempty"`
 }
 
 func readPreferences(path string) (preferences, error) {
@@ -42,6 +44,7 @@ func readPreferences(path string) (preferences, error) {
 	}
 	current.bindings.Restore(saved.Bindings)
 	current.showFPS = saved.ShowFPS
+	current.showEnemyPaths = saved.ShowEnemyPaths
 	if saved.Volume != nil && *saved.Volume >= 0 && *saved.Volume <= 1 {
 		current.volume = *saved.Volume
 	}
@@ -59,7 +62,9 @@ func (p preferences) save(path string) error {
 	defer os.Remove(file.Name())
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
-	data := savedPreferences{Bindings: p.bindings.Values(), Volume: &p.volume, ShowFPS: p.showFPS}
+	data := savedPreferences{
+		Bindings: p.bindings.Values(), Volume: &p.volume, ShowFPS: p.showFPS, ShowEnemyPaths: p.showEnemyPaths,
+	}
 	if err := errors.Join(encoder.Encode(data), file.Close()); err != nil {
 		return err
 	}

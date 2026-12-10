@@ -24,6 +24,12 @@ func (g *game) update() {
 		}
 		remaining -= step
 	}
+	if g.dungeonFloor != nil {
+		g.dungeonMap.discover(g.dungeonFloor, protocol.Tile{
+			Column: int(g.playerDest.X / tileSize),
+			Row:    int(g.playerDest.Y / tileSize),
+		})
+	}
 
 	now := g.networkClock()
 	if g.animationStart == 0 || g.wasMoving != g.moving || g.animationDirection != g.direction {
@@ -45,5 +51,7 @@ func (g *game) update() {
 }
 
 func (g *game) canWalk(x, y float32) bool {
-	return x >= 0 && y >= 0 && g.world.Walkable(int(x/tileSize), int(y/tileSize))
+	column, row := int(x/tileSize), int(y/tileSize)
+	return x >= 0 && y >= 0 && g.world.Walkable(column, row) &&
+		!g.dungeonCrateBlocks(column, row) && !g.dungeonDoorBlocks(column, row)
 }

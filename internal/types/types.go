@@ -35,6 +35,7 @@ type Settings struct {
 	AudioVolume      float32
 	MusicDisabled    bool
 	ShowFPS          bool
+	ShowEnemyPaths   bool
 	MusicStream      *rl.Music
 	ItemListMaxSlots int
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"time"
 
 	"game/internal/protocol"
 	"game/internal/ui"
@@ -46,6 +47,9 @@ func tileCenter(column, row int) rl.Vector2 {
 
 func (g *game) enterWorld(zone string) {
 	g.dungeonFloor = nil
+	g.dungeonCrateIndex = nil
+	g.dungeonDoorIndex = nil
+	g.dungeonMap = dungeonMinimap{}
 	if zone == protocol.WorldPractice {
 		g.enterScene(zone, g.practiceWorld, g.practiceSpawn())
 		return
@@ -54,10 +58,12 @@ func (g *game) enterWorld(zone string) {
 }
 
 func (g *game) enterScene(zone string, world worldmap.Map, spawn rl.Vector2) {
+	g.dungeonShopOpen = false
 	g.zone, g.world = zone, world
 	g.playerDest.X, g.playerDest.Y = spawn.X, spawn.Y
 	g.direction, g.frame, g.animationStart = 0, 0, 0
 	g.lastPosition = protocol.PlayerState{}
+	g.bowDrawStarted = time.Time{}
 	g.playerSrc.X, g.playerSrc.Y = 0, 0
 	g.movement = rl.Vector2{}
 	g.moving = false
@@ -135,6 +141,9 @@ func (g *game) nearbyStation() int {
 }
 
 func (g *game) interact() bool {
+	if g.interactDungeonFeature() {
+		return true
+	}
 	index := g.nearbyStation()
 	if index == -1 {
 		return false

@@ -3,6 +3,7 @@ package client
 import (
 	"math"
 	"strconv"
+	"time"
 
 	"game/internal/protocol"
 	"game/internal/ui"
@@ -43,12 +44,28 @@ func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
 
 	g.drawStations()
 	if g.dungeonFloor != nil {
+		g.drawDungeonDoors()
+		g.drawDungeonCrates()
+		g.drawDungeonSpellGround()
+		g.drawDungeonCoins()
+		g.drawDungeonFeatures()
+		if g.settings.ShowEnemyPaths {
+			g.drawDungeonEnemyPaths()
+		}
 		g.drawDungeonEnemies()
 	}
 	origin := rl.NewVector2(g.playerDest.Width/2, g.playerDest.Height/2)
-	rl.DrawTexturePro(g.playerTexture, g.playerSrc, g.playerDest, origin, 0, rl.White)
+	playerTint := rl.White
+	if g.dungeonPlayerDown() {
+		playerTint = rl.NewColor(138, 139, 158, 220)
+	} else if g.dungeonFloor != nil && time.Now().Before(g.playerHurtUntil) {
+		playerTint = rl.NewColor(255, 119, 131, 255)
+	}
+	rl.DrawTexturePro(g.playerTexture, g.playerSrc, g.playerDest, origin, 0, playerTint)
 	if g.zone == protocol.WorldPractice {
-		g.drawItemInHand()
+		g.drawHeldItem(protocol.ItemAxe)
+	} else if g.dungeonFloor != nil && !g.dungeonPlayerDown() {
+		g.drawHeldItem(g.onlineState.Combat.ActiveLoadout()[g.hotbarSlot])
 	}
 	for _, state := range remotePlayers {
 		if state.World != g.zone {
@@ -58,6 +75,11 @@ func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
 		source := rl.NewRectangle(float32(frame*frameSize), float32(state.Direction*frameSize), frameSize, frameSize)
 		destination := rl.NewRectangle(state.X, state.Y, g.playerDest.Width, g.playerDest.Height)
 		rl.DrawTexturePro(g.playerTexture, source, destination, origin, 0, rl.White)
+	}
+	if g.dungeonFloor != nil {
+		g.drawDungeonAttacks()
+		g.drawDungeonProjectiles()
+		g.drawDungeonMeteors()
 	}
 }
 
@@ -122,20 +144,4 @@ func (g *game) drawStationLabels() {
 		rl.DrawRectangle(x-margin, y-5, width+2*margin, size+10, rl.NewColor(18, 30, 36, 235))
 		rl.DrawText(label, x, y, size, ink)
 	}
-}
-
-func (g *game) drawItemInHand() {
-	axe, err := g.assets.GetAssetObj("items_basic_axe_obj")
-	if err != nil {
-		return
-	}
-
-	destination := rl.NewRectangle(g.playerDest.X-10, g.playerDest.Y+5, 24, 24)
-	center := rl.GetWorldToScreen2D(rl.NewVector2(g.playerDest.X, g.playerDest.Y), g.camera)
-	dx := float64(rl.GetMouseX()) - float64(center.X)
-	dy := float64(rl.GetMouseY()) - float64(center.Y)
-	axe.Rotation.RotationValue = float32(math.Atan2(dy, dx)*180/math.Pi) + 100
-	axe.Rotation.RotationOrigin.X = destination.Width / 2
-	axe.Rotation.RotationOrigin.Y = destination.Height / 2
-	axe.DrawTextureFromData_Idle(destination)
 }

@@ -9,8 +9,20 @@ import (
 )
 
 func (g *game) input() {
+	handlingDungeonItems := false
+	if !g.bowDrawStarted.IsZero() {
+		defer func() {
+			if !handlingDungeonItems {
+				g.cancelDungeonBowDraw()
+			}
+		}()
+	}
 	g.movement = rl.Vector2{}
 	g.moving = false
+	if g.dungeonShopOpen {
+		g.handleDungeonShop()
+		return
+	}
 	escape := rl.IsKeyPressed(rl.KeyEscape)
 	for key := rl.GetKeyPressed(); key != rl.KeyNull; key = rl.GetKeyPressed() {
 		if !escape && g.pause.Capturing() {
@@ -65,8 +77,24 @@ func (g *game) input() {
 		return
 	}
 
+	if g.dungeonFloor != nil {
+		if rl.IsKeyPressed(g.bindings.Key(controls.ToggleMinimap)) {
+			g.dungeonMapMode = (g.dungeonMapMode + 1) % minimapModeCount
+		}
+		if g.dungeonPlayerDown() {
+			if rl.IsKeyPressed(rl.KeyE) && g.online != nil {
+				g.online.Leave()
+			}
+			return
+		}
+		g.selectDungeonHotbar()
+	}
 	if rl.IsKeyPressed(rl.KeyE) && g.interact() {
 		return
+	}
+	if g.dungeonFloor != nil {
+		handlingDungeonItems = true
+		g.useDungeonHotbarItem()
 	}
 	if g.bindings.Down(controls.MoveUp) {
 		g.movement.Y -= playerSpeed

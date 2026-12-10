@@ -15,6 +15,47 @@ import (
 
 const onlineTestPassword = "synthetic-online-password"
 
+func TestOnlineRejectsIncompatibleVersionWithoutAttaching(t *testing.T) {
+	address, hub := onlineTestServer(t, reconnectGrace)
+	active, identity := onlineConnect(t, address, "Ala", "")
+
+	for _, test := range []struct {
+		name    string
+		version int
+		token   string
+	}{
+		{name: "unversioned client"},
+		{name: "incompatible reconnect", version: protocol.OnlineVersion + 1, token: identity.Token},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			conn, response, err := dialTestServer(address, onlineTestPassword)
+			if err != nil {
+				if response != nil {
+					response.Body.Close()
+				}
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			sendOnline(t, conn, protocol.Message{Action: "hello", Name: "Jan", Token: test.token, Version: test.version})
+			rejection := readMessage(t, conn)
+			if rejection.Action != protocol.ActionVersionMismatch || rejection.Version != protocol.OnlineVersion ||
+				rejection.ID != "" || rejection.Token != "" || rejection.Text == "" {
+				t.Fatalf("unexpected handshake rejection: action=%q, version=%d, text=%q", rejection.Action, rejection.Version, rejection.Text)
+			}
+		})
+	}
+
+	sendOnline(t, active, protocol.Message{Action: "heartbeat", ClientTime: 1234})
+	if reply := readOnlineAction(t, active, "heartbeat"); reply.ClientTime != 1234 {
+		t.Fatal("the compatible connection stopped responding")
+	}
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if hub.nextPlayer != 1 || len(hub.players) != 1 || len(hub.tokens) != 1 {
+		t.Fatal("an incompatible client was assigned a session")
+	}
+}
+
 func TestOnlineRoomsKeepPlayAndChatSeparate(t *testing.T) {
 	address, _ := onlineTestServer(t, reconnectGrace)
 	assertRejected(t, address, "incorrect", http.StatusUnauthorized)
@@ -230,10 +271,11 @@ func onlineConnect(t *testing.T, address, name, token string) (*websocket.Conn, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	sendOnline(t, conn, protocol.Message{Action: "hello", Name: name, Token: token})
+	sendOnline(t, conn, protocol.Message{Action: "hello", Name: name, Token: token, Version: protocol.OnlineVersion})
 	identity := readMessage(t, conn)
-	if identity.Action != "set_id" || identity.ID == "" || identity.Name == "" || (name != "" && identity.Name != name) || identity.Token == "" || identity.ServerTime == 0 {
-		t.Fatalf("unexpected online assignment: action=%q id=%q name=%q", identity.Action, identity.ID, identity.Name)
+	if identity.Action != "set_id" || identity.Version != protocol.OnlineVersion || identity.ID == "" ||
+		identity.Name == "" || (name != "" && identity.Name != name) || identity.Token == "" || identity.ServerTime == 0 {
+		t.Fatalf("unexpected online assignment: action=%q version=%d id=%q name=%q", identity.Action, identity.Version, identity.ID, identity.Name)
 	}
 	return conn, identity
 }

@@ -81,6 +81,9 @@ func (g *game) drawChat(players []protocol.PlayerState) {
 	}
 	const width, height = 560, 44
 	x, y := (int32(rl.GetScreenWidth())-width)/2, int32(rl.GetScreenHeight())-84
+	if g.dungeonFloor != nil {
+		y -= combatHUDHeight
+	}
 	rl.DrawRectangle(x, y, width, height, rl.NewColor(18, 30, 36, 245))
 	rl.DrawText("/", x+12, y+11, 22, rl.RayWhite)
 	text := string(g.chatDraft)

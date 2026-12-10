@@ -41,16 +41,18 @@ type onlineHub struct {
 }
 
 type onlinePlayer struct {
-	id, name, token string
-	room            *onlineRoom
-	session         *onlineSession
-	expiration      *time.Timer
-	position        protocol.PlayerState
-	sequence        uint64
-	lastPosition    time.Time
-	lastInvite      time.Time
-	lastChat        time.Time
-	lastHeartbeat   time.Time
+	id, name, token    string
+	room               *onlineRoom
+	session            *onlineSession
+	expiration         *time.Timer
+	position           protocol.PlayerState
+	sequence           uint64
+	lastPosition       time.Time
+	lastDoorCorrection time.Time
+	lastInvite         time.Time
+	lastChat           time.Time
+	lastHeartbeat      time.Time
+	combat             dungeonPlayerCombat
 }
 
 type onlineSession struct {
@@ -98,6 +100,13 @@ func (s *gameServer) handleOnlineConnection(w http.ResponseWriter, r *http.Reque
 	}
 	if hello.Action != "hello" {
 		_ = writeMessage(conn, protocol.Message{Action: "error", Text: "Send hello to start an online session"})
+		return
+	}
+	if hello.Version != protocol.OnlineVersion {
+		_ = writeMessage(conn, protocol.Message{
+			Action: protocol.ActionVersionMismatch, Version: protocol.OnlineVersion,
+			Text: fmt.Sprintf("Incompatible multiplayer version. Client %d, server %d.", hello.Version, protocol.OnlineVersion),
+		})
 		return
 	}
 	session := &onlineSession{outgoing: make(chan protocol.Message, queueSize), done: make(chan struct{})}
@@ -167,13 +176,17 @@ func (h *onlineHub) attach(session *onlineSession, hello protocol.Message) (*onl
 	}
 	player.session = session
 	player.lastHeartbeat = time.Time{}
+	player.lastDoorCorrection = time.Time{}
+	player.combat.bowDrawAt = time.Time{}
 	now := time.Now()
 	initial := []protocol.Message{
-		{Action: "set_id", ID: player.id, Name: player.name, Token: player.token, ServerTime: now.UnixMilli()},
-		h.roomMessage(player.room, now),
+		{Action: "set_id", Version: protocol.OnlineVersion, ID: player.id, Name: player.name, Token: player.token, ServerTime: now.UnixMilli()},
 	}
-	if player.room != nil {
-		h.broadcastRoom(player.room, initial[1], player)
+	if player.room == nil {
+		initial = append(initial, h.roomMessage(nil, now))
+	} else {
+		initial = append(initial, h.sendRoomSnapshot(player.room, player, now))
+		h.scheduleDungeonCombat(player.room)
 		initial = append(initial, player.room.chat...)
 	}
 	for _, invite := range h.invites {
@@ -194,6 +207,7 @@ func (h *onlineHub) detach(player *onlinePlayer, session *onlineSession) {
 		return
 	}
 	player.session = nil
+	player.combat.bowDrawAt = time.Time{}
 	if player.position.Moving {
 		player.position.Moving = false
 		player.position.AnimationStart = time.Now().UnixMilli()
@@ -262,6 +276,14 @@ func (h *onlineHub) handle(player *onlinePlayer, session *onlineSession, message
 		h.enterDungeon(player, message.Room)
 	case "dungeon_next":
 		h.advanceDungeon(player, message.Room, message.World)
+	case protocol.ActionDungeonUse:
+		h.useDungeonItem(player, message)
+	case protocol.ActionDungeonBuy:
+		h.buyDungeonItem(player, message)
+	case protocol.ActionDungeonOpenChest:
+		h.openDungeonChest(player, message)
+	case protocol.ActionDungeonBowDraw, protocol.ActionDungeonBowCancel:
+		player.setDungeonBowDraw(message, time.Now())
 	case "loop":
 		h.updateRoomPosition(player, message)
 	case "chat":

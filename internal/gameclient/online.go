@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -22,11 +23,14 @@ import (
 )
 
 const (
-	onlineHeartbeat = 2 * time.Second
-	onlineReadLimit = 12 * time.Second
-	initialRetry    = 250 * time.Millisecond
-	maxRetry        = 8 * time.Second
-	maxBlend        = 100 * time.Millisecond
+	onlineHeartbeat     = 2 * time.Second
+	onlineReadLimit     = 12 * time.Second
+	initialRetry        = 250 * time.Millisecond
+	maxRetry            = 8 * time.Second
+	maxBlend            = 100 * time.Millisecond
+	maxAttackEvents     = 32
+	maxProjectileEvents = 128
+	attackRetention     = 500 * time.Millisecond
 )
 
 type OnlineAddress struct {
@@ -36,19 +40,41 @@ type OnlineAddress struct {
 	TLS      bool
 }
 
+type onlineVersionMismatch int
+
+func (version onlineVersionMismatch) Error() string {
+	switch {
+	case version <= 0:
+		return "Server has no protocol version. Update the server."
+	case int(version) < protocol.OnlineVersion:
+		return fmt.Sprintf("Server uses protocol %d. Update it to %d.", version, protocol.OnlineVersion)
+	case int(version) > protocol.OnlineVersion:
+		return fmt.Sprintf("Server uses protocol %d. Update the client from %d.", version, protocol.OnlineVersion)
+	default:
+		return "Server rejected the game version. Use matching builds."
+	}
+}
+
 type OnlineSnapshot struct {
 	ID, Name, Room, Host, World string
 	Online, RoomReady           bool
+	VersionMismatch             bool
 	Status, CommandError        string
 	CommandErrorVersion         uint64
 	MusicEpoch, ServerNow       int64
 	RTT                         time.Duration
 	Self                        protocol.PlayerState
+	DungeonCorrection           protocol.PlayerState
 	Players                     []protocol.PlayerState
 	Presence, RoomMembers       []protocol.Presence
 	Invites                     []protocol.Message
 	Chat                        map[string]protocol.Message
 	Dungeon                     *protocol.DungeonFloor
+	Combat                      *protocol.DungeonCombat
+	EnemyPositions              []protocol.DungeonEnemyState // Positions blended for rendering.
+	Attacks                     []protocol.DungeonAttack
+	Projectiles                 []protocol.DungeonProjectile
+	Impacts                     []protocol.DungeonImpact
 }
 
 // Online maintains a resumable connection and publishes copies of its state.
@@ -67,16 +93,22 @@ type Online struct {
 	roomKnown       bool
 	roomReceived    bool
 	tracks          map[string]positionTrack
+	enemyBlends     []positionBlend
+	coinBlends      map[uint32]positionBlend
 	invites         map[string]protocol.Message
 	clockLocal      time.Time
 	clockServer     time.Time
 }
 
 type positionTrack struct {
+	positionBlend
+	target protocol.PlayerState
+}
+
+type positionBlend struct {
 	fromX, fromY float32
 	updated      time.Time
 	duration     time.Duration
-	target       protocol.PlayerState
 }
 
 type onlineUpdate struct {
@@ -108,12 +140,52 @@ func (o *Online) Snapshot() OnlineSnapshot {
 	if o.state.Dungeon != nil {
 		floor := *o.state.Dungeon
 		floor.Enemies = slices.Clone(floor.Enemies)
+		floor.Rooms = slices.Clone(floor.Rooms)
+		floor.Crates = slices.Clone(floor.Crates)
+		floor.Doors = slices.Clone(floor.Doors)
+		floor.Features = slices.Clone(floor.Features)
 		snapshot.Dungeon = &floor
 	}
 	snapshot.ServerNow = now.UnixMilli()
 	if !o.clockLocal.IsZero() {
 		snapshot.ServerNow = o.clockServer.Add(now.Sub(o.clockLocal)).UnixMilli()
 	}
+	if o.state.Combat != nil {
+		combat := *o.state.Combat
+		combat.EnemyHP = slices.Clone(combat.EnemyHP)
+		combat.EnemyPositions = slices.Clone(combat.EnemyPositions)
+		combat.CoinDrops = slices.Clone(combat.CoinDrops)
+		combat.Spells = slices.Clone(combat.Spells)
+		for i := range combat.CoinDrops {
+			coin := &combat.CoinDrops[i]
+			coin.X, coin.Y = o.coinBlends[coin.ID].coordinatesAt(coin.X, coin.Y, now)
+		}
+		combat.CrateHP = slices.Clone(combat.CrateHP)
+		combat.ClosedRooms = slices.Clone(combat.ClosedRooms)
+		combat.RoomWaves = slices.Clone(combat.RoomWaves)
+		combat.EnemyPaths = slices.Clone(combat.EnemyPaths)
+		for index, path := range combat.EnemyPaths {
+			combat.EnemyPaths[index] = slices.Clone(path)
+		}
+		snapshot.Combat = &combat
+		snapshot.EnemyPositions = o.displayDungeonEnemies(combat.EnemyPositions, now)
+	}
+	cutoff := snapshot.ServerNow - attackRetention.Milliseconds()
+	o.state.Attacks = slices.DeleteFunc(o.state.Attacks, func(attack protocol.DungeonAttack) bool {
+		return attack.ServerTime < cutoff
+	})
+	snapshot.Attacks = slices.Clone(o.state.Attacks)
+	for index := range snapshot.Attacks {
+		snapshot.Attacks[index].Sweep = slices.Clone(snapshot.Attacks[index].Sweep)
+	}
+	o.state.Projectiles = slices.DeleteFunc(o.state.Projectiles, func(projectile protocol.DungeonProjectile) bool {
+		return snapshot.ServerNow-projectile.ServerTime >= projectile.FlightMillis
+	})
+	snapshot.Projectiles = slices.Clone(o.state.Projectiles)
+	o.state.Impacts = slices.DeleteFunc(o.state.Impacts, func(impact protocol.DungeonImpact) bool {
+		return impact.ServerTime < cutoff
+	})
+	snapshot.Impacts = slices.Clone(o.state.Impacts)
 	snapshot.Presence = append([]protocol.Presence(nil), o.state.Presence...)
 	snapshot.RoomMembers = append([]protocol.Presence(nil), o.state.RoomMembers...)
 	for _, track := range o.tracks {
@@ -180,6 +252,40 @@ func (o *Online) NextDungeon() bool {
 	return o.queue(protocol.Message{Action: "dungeon_next"})
 }
 
+func (o *Online) OpenDungeonChest() bool {
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonOpenChest})
+}
+
+func (o *Online) BuyDungeonItem(item protocol.ItemKind) bool {
+	if protocol.DungeonShopPrice(item) == 0 {
+		return false
+	}
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonBuy, Item: item})
+}
+
+// BeginDungeonBowDraw lets the server start timing the current bow draw.
+func (o *Online) BeginDungeonBowDraw() bool {
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonBowDraw})
+}
+
+// CancelDungeonBowDraw abandons the current draw without releasing an arrow.
+func (o *Online) CancelDungeonBowDraw() bool {
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonBowCancel})
+}
+
+// UseDungeonItem aims a weapon in world coordinates or consumes a healing potion.
+// Using the bow releases the current draw.
+func (o *Online) UseDungeonItem(item protocol.ItemKind, x, y float32) bool {
+	if item == protocol.ItemHealingPotion {
+		x, y = 0, 0
+	} else if _, ok := protocol.Weapon(item); !ok ||
+		math.IsNaN(float64(x)) || math.IsNaN(float64(y)) ||
+		math.IsInf(float64(x), 0) || math.IsInf(float64(y), 0) {
+		return false
+	}
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonUse, Item: item, X: x, Y: y})
+}
+
 func (o *Online) Chat(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > protocol.MaxChatRunes {
@@ -204,6 +310,13 @@ func (o *Online) queue(message protocol.Message) bool {
 		message.Room, message.World = o.state.Room, o.state.World
 	case "dungeon_next":
 		if !o.roomReceived || o.state.Room == "" || o.state.Dungeon == nil {
+			return false
+		}
+		message.Room, message.World = o.state.Room, o.state.World
+	case protocol.ActionDungeonUse, protocol.ActionDungeonOpenChest, protocol.ActionDungeonBuy,
+		protocol.ActionDungeonBowDraw, protocol.ActionDungeonBowCancel:
+		if !o.roomReceived || o.state.Combat == nil || o.state.Combat.Vitals.HP == 0 ||
+			(!o.hasPosition && message.Action != protocol.ActionDungeonBowDraw && message.Action != protocol.ActionDungeonBowCancel) {
 			return false
 		}
 		message.Room, message.World = o.state.Room, o.state.World
@@ -237,7 +350,9 @@ func (o *Online) Close() {
 
 func (o *Online) run(ctx context.Context, address OnlineAddress, name string) {
 	defer close(o.done)
-	defer o.disconnected("Offline.", false)
+	status := "Offline."
+	incompatible := false
+	defer func() { o.disconnected(status, false, incompatible) }()
 
 	var sequence uint64
 	var token string
@@ -255,7 +370,13 @@ func (o *Online) run(ctx context.Context, address OnlineAddress, name string) {
 		if ctx.Err() != nil {
 			return
 		}
-		o.disconnected("Reconnecting. "+err.Error(), true)
+		var mismatch onlineVersionMismatch
+		if errors.As(err, &mismatch) {
+			incompatible = true
+			status = mismatch.Error()
+			return
+		}
+		o.disconnected("Reconnecting. "+err.Error(), true, false)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -267,16 +388,21 @@ func (o *Online) run(ctx context.Context, address OnlineAddress, name string) {
 	}
 }
 
-func (o *Online) disconnected(status string, retry bool) {
+func (o *Online) disconnected(status string, retry, versionMismatch bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.state.Online = false
 	o.state.Status = status
+	o.state.VersionMismatch = versionMismatch
 	o.state.Presence = nil
 	o.state.RoomMembers = nil
 	o.state.Chat = nil
 	o.state.RTT = 0
 	o.state.Self = protocol.PlayerState{}
+	o.state.DungeonCorrection = protocol.PlayerState{}
+	o.clearDungeonEffects()
+	o.enemyBlends = nil
+	o.coinBlends = nil
 	o.connection = nil
 	o.commands = nil
 	o.roomReceived = false
@@ -286,6 +412,7 @@ func (o *Online) disconnected(status string, retry bool) {
 		o.state.Room, o.state.Host, o.state.World = "", "", ""
 		o.state.MusicEpoch = 0
 		o.state.Dungeon = nil
+		o.state.Combat = nil
 	}
 }
 
@@ -399,6 +526,30 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 		o.state.Presence = message.Players
 	case "room":
 		o.updateRoom(message, now)
+	case protocol.ActionDungeonCombat:
+		if o.currentDungeon(message.Room, message.World) && message.Combat.Valid(o.state.Dungeon) {
+			o.updateDungeonCombat(message.Combat, now, false)
+		}
+	case protocol.ActionDungeonAttack:
+		if o.currentDungeon(message.Room, message.World) && message.ServerTime > 0 && message.Attack.Valid(o.state.Dungeon) {
+			attack := *message.Attack
+			attack.ServerTime = message.ServerTime
+			o.state.Attacks = appendCombatEvent(o.state.Attacks, attack, maxAttackEvents)
+		}
+	case protocol.ActionDungeonProjectile:
+		if o.currentDungeon(message.Room, message.World) && message.ServerTime > 0 && message.Projectile.Valid(o.state.Dungeon) {
+			projectile := *message.Projectile
+			projectile.ServerTime = message.ServerTime
+			o.startProjectile(projectile)
+		}
+	case protocol.ActionDungeonImpact:
+		if o.currentDungeon(message.Room, message.World) && message.ServerTime > 0 && message.Impact.Valid(o.state.Dungeon) {
+			impact := *message.Impact
+			impact.ServerTime = message.ServerTime
+			o.finishProjectile(impact)
+		}
+	case protocol.ActionDungeonPositionCorrected:
+		o.updateDungeonPositionCorrection(message)
 	case "loop", "sync":
 		if o.roomReceived && message.Room == o.state.Room && message.World == o.state.World {
 			o.updatePosition(protocol.PlayerState{
@@ -423,6 +574,8 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 	case "invite":
 		if message.InviteID != "" {
 			message.Players, message.States, message.Dungeon = nil, nil, nil
+			message.Combat, message.Attack = nil, nil
+			message.Projectile, message.Impact = nil, nil
 			o.invites[message.InviteID] = message
 		}
 	case "invite_closed":
@@ -441,6 +594,8 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 				o.state.Chat = make(map[string]protocol.Message)
 			}
 			message.Players, message.States, message.Dungeon = nil, nil, nil
+			message.Combat, message.Attack = nil, nil
+			message.Projectile, message.Impact = nil, nil
 			o.state.Chat[message.ID] = message
 		}
 	case "heartbeat":
@@ -450,6 +605,31 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 			o.updateClock(message.ServerTime, rtt, now, false)
 		}
 	}
+}
+
+func (o *Online) currentDungeon(room, world string) bool {
+	return o.roomReceived && o.state.Dungeon != nil && room == o.state.Room && world == o.state.World
+}
+
+func (o *Online) updateDungeonPositionCorrection(message protocol.Message) {
+	if !o.currentDungeon(message.Room, message.World) || message.ID == "" || message.ID != o.state.ID ||
+		message.Seq <= o.state.DungeonCorrection.Seq || message.Seq < o.state.Self.Seq {
+		return
+	}
+	floor := o.state.Dungeon
+	if !(message.X >= 0 && message.X < float32(floor.Width*protocol.TileSize) &&
+		message.Y >= 0 && message.Y < float32(floor.Height*protocol.TileSize)) ||
+		!floor.Walkable(protocol.Tile{Column: int(message.X / protocol.TileSize), Row: int(message.Y / protocol.TileSize)}) {
+		return
+	}
+	o.state.DungeonCorrection = protocol.PlayerState{
+		ID: message.ID, World: message.World, X: message.X, Y: message.Y,
+		Seq: message.Seq, ServerTime: message.ServerTime,
+	}
+}
+
+func (o *Online) clearDungeonEffects() {
+	o.state.Attacks, o.state.Projectiles, o.state.Impacts = nil, nil, nil
 }
 
 func (o *Online) updateRoom(message protocol.Message, now time.Time) {
@@ -467,14 +647,24 @@ func (o *Online) updateRoom(message protocol.Message, now time.Time) {
 		level := *message.Dungeon
 		floor = &level
 	}
-	changed := o.state.Room != message.Room || o.state.World != message.World
+	changed := o.state.Room != message.Room || o.state.World != message.World ||
+		(floor != nil && o.state.Dungeon != nil && floor.Seed != o.state.Dungeon.Seed)
 	if changed {
 		if o.roomKnown {
 			o.hasPosition = false
 		}
 		o.state.Chat = nil
 		o.state.Self = protocol.PlayerState{}
+		o.state.DungeonCorrection = protocol.PlayerState{}
+		o.clearDungeonEffects()
 		clear(o.tracks)
+	}
+	if message.Combat.Valid(floor) {
+		o.updateDungeonCombat(message.Combat, now, changed || !o.roomReceived)
+	} else if changed || floor == nil || !o.roomReceived {
+		o.state.Combat = nil
+		o.enemyBlends = nil
+		o.coinBlends = nil
 	}
 	o.roomKnown = true
 	o.roomReceived = true
@@ -512,7 +702,7 @@ func (o *Online) updatePosition(state protocol.PlayerState, now time.Time) {
 	if found && state.Seq <= previous.target.Seq {
 		return
 	}
-	track := positionTrack{target: state, updated: now}
+	track := positionTrack{positionBlend: positionBlend{updated: now}, target: state}
 	if found && previous.target.World == state.World {
 		current := previous.at(now)
 		dx, dy := state.X-current.X, state.Y-current.Y
@@ -526,13 +716,18 @@ func (o *Online) updatePosition(state protocol.PlayerState, now time.Time) {
 
 func (track positionTrack) at(now time.Time) protocol.PlayerState {
 	state := track.target
-	elapsed := now.Sub(track.updated)
-	if track.duration > 0 && elapsed < track.duration {
-		fraction := float32(max(elapsed, 0)) / float32(track.duration)
-		state.X = track.fromX + (state.X-track.fromX)*fraction
-		state.Y = track.fromY + (state.Y-track.fromY)*fraction
-	}
+	state.X, state.Y = track.coordinatesAt(state.X, state.Y, now)
 	return state
+}
+
+func (blend positionBlend) coordinatesAt(x, y float32, now time.Time) (float32, float32) {
+	elapsed := now.Sub(blend.updated)
+	if blend.duration > 0 && elapsed < blend.duration {
+		fraction := float32(max(elapsed, 0)) / float32(blend.duration)
+		x = blend.fromX + (x-blend.fromX)*fraction
+		y = blend.fromY + (y-blend.fromY)*fraction
+	}
+	return x, y
 }
 
 func (o *Online) updateClock(milliseconds int64, rtt time.Duration, now time.Time, reset bool) {
@@ -587,7 +782,7 @@ func connectOnline(ctx context.Context, address OnlineAddress, name, token strin
 		_ = conn.Close()
 		return nil, protocol.Message{}, 0, err
 	}
-	if err := writeOnline(conn, protocol.Message{Action: "hello", Name: name, Token: token}); err != nil {
+	if err := writeOnline(conn, protocol.Message{Action: "hello", Name: name, Token: token, Version: protocol.OnlineVersion}); err != nil {
 		_ = conn.Close()
 		return nil, protocol.Message{}, 0, err
 	}
@@ -595,6 +790,11 @@ func connectOnline(ctx context.Context, address OnlineAddress, name, token strin
 	if err := conn.ReadJSON(&assignment); err != nil {
 		_ = conn.Close()
 		return nil, protocol.Message{}, 0, fmt.Errorf("read online session: %w", err)
+	}
+	if assignment.Action == protocol.ActionVersionMismatch ||
+		(assignment.Action == "set_id" && assignment.Version != protocol.OnlineVersion) {
+		_ = conn.Close()
+		return nil, protocol.Message{}, 0, onlineVersionMismatch(assignment.Version)
 	}
 	if assignment.Action != "set_id" || assignment.ID == "" || assignment.Token == "" {
 		_ = conn.Close()

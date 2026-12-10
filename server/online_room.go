@@ -15,12 +15,14 @@ const (
 )
 
 type onlineRoom struct {
-	id, world  string
-	host       *onlinePlayer
-	members    map[string]*onlinePlayer
-	musicEpoch int64
-	chat       []protocol.Message
-	dungeon    *protocol.DungeonFloor
+	id, world          string
+	host               *onlinePlayer
+	members            map[string]*onlinePlayer
+	musicEpoch         int64
+	chat               []protocol.Message
+	dungeon            *protocol.DungeonFloor
+	combat             *dungeonCombat
+	projectileSequence uint64
 }
 
 func (h *onlineHub) createRoom(host *onlinePlayer, now time.Time) *onlineRoom {
@@ -51,8 +53,11 @@ func (h *onlineHub) leaveRoom(player *onlinePlayer) bool {
 	player.room = nil
 	player.position = protocol.PlayerState{}
 	player.lastPosition = time.Time{}
+	player.lastDoorCorrection = time.Time{}
+	player.combat = dungeonPlayerCombat{}
 	player.send(h.roomMessage(nil, time.Now()))
 	if len(room.members) == 0 {
+		room.setDungeonCombat(nil)
 		delete(h.rooms, room.id)
 		return true
 	}
@@ -102,14 +107,17 @@ func (h *onlineHub) setRoomWorld(player *onlinePlayer, world string) {
 }
 
 func (h *onlineHub) switchRoomWorld(room *onlineRoom, world string, floor *protocol.DungeonFloor) {
+	room.setDungeonCombat(floor)
 	room.world = world
 	room.dungeon = floor
 	room.musicEpoch = max(time.Now().UnixMilli(), room.musicEpoch+1)
 	for _, member := range room.members {
 		member.position = protocol.PlayerState{}
 		member.lastPosition = time.Time{}
+		member.lastDoorCorrection = time.Time{}
 	}
 	h.broadcastRoomSnapshot(room)
+	h.scheduleDungeonCombat(room)
 }
 
 func (h *onlineHub) roomMessage(room *onlineRoom, now time.Time) protocol.Message {
@@ -137,7 +145,31 @@ func (h *onlineHub) roomMessage(room *onlineRoom, now time.Time) protocol.Messag
 }
 
 func (h *onlineHub) broadcastRoomSnapshot(room *onlineRoom) {
-	h.broadcastRoom(room, h.roomMessage(room, time.Now()), nil)
+	h.sendRoomSnapshot(room, nil, time.Now())
+}
+
+// sendRoomSnapshot distributes shared floor data with each player's own vitals.
+// The attaching player receives their snapshot as part of the initial messages.
+func (h *onlineHub) sendRoomSnapshot(room *onlineRoom, attaching *onlinePlayer, now time.Time) protocol.Message {
+	message := h.roomMessage(room, now)
+	var combat protocol.DungeonCombat
+	if room.combat != nil {
+		room.refreshDungeonDoors()
+		combat = room.combat.snapshot()
+	}
+	for _, member := range room.members {
+		if member == attaching {
+			continue
+		}
+		if room.combat != nil {
+			message.Combat = member.combatSnapshot(combat)
+		}
+		member.send(message)
+	}
+	if room.combat != nil && attaching != nil {
+		message.Combat = attaching.combatSnapshot(combat)
+	}
+	return message
 }
 
 func (h *onlineHub) broadcastRoom(room *onlineRoom, message protocol.Message, except *onlinePlayer) {
@@ -156,10 +188,20 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 	if message.ControlSum != protocol.PositionChecksum(message.X, message.Y) {
 		return
 	}
-	if room.dungeon != nil && !dungeonPositionWalkable(room.dungeon, message.X, message.Y) {
-		return
-	}
 	now := time.Now()
+	if room.dungeon != nil {
+		if player.combat.vitals.HP == 0 || !dungeonPositionWalkable(room.dungeon, message.X, message.Y) {
+			return
+		}
+		tile := dungeonPlayerTile(message.X, message.Y)
+		if room.dungeonDoorClosed(tile) || room.crossesClosedDungeonRoom(player.position, message.X, message.Y) {
+			player.correctDungeonDoorPosition(now)
+			return
+		}
+		if room.crateAt(tile) >= 0 {
+			return
+		}
+	}
 	if now.Sub(player.lastPosition) < messageInterval {
 		return
 	}
@@ -197,21 +239,29 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 		Moving:         message.Moving,
 		AnimationStart: animationStart,
 	}
-	h.broadcastRoom(room, protocol.Message{
+	h.broadcastRoomPosition(player)
+	if room.refreshDungeonDoors() {
+		h.broadcastDungeonCombat(room, now)
+	}
+}
+
+func (h *onlineHub) broadcastRoomPosition(player *onlinePlayer) {
+	position := player.position
+	h.broadcastRoom(player.room, protocol.Message{
 		Action:         "loop",
 		ID:             player.id,
-		Room:           room.id,
-		World:          room.world,
-		Direction:      message.Direction,
-		X:              message.X,
-		Y:              message.Y,
-		PlayerFrame:    message.PlayerFrame,
-		PlayerSrcX:     message.PlayerSrcX,
-		PlayerSrcY:     message.PlayerSrcY,
-		Seq:            player.sequence,
-		ServerTime:     milliseconds,
-		Moving:         message.Moving,
-		AnimationStart: animationStart,
+		Room:           player.room.id,
+		World:          position.World,
+		Direction:      position.Direction,
+		X:              position.X,
+		Y:              position.Y,
+		PlayerFrame:    position.PlayerFrame,
+		PlayerSrcX:     position.PlayerSrcX,
+		PlayerSrcY:     position.PlayerSrcY,
+		Seq:            position.Seq,
+		ServerTime:     position.ServerTime,
+		Moving:         position.Moving,
+		AnimationStart: position.AnimationStart,
 	}, player)
 }
 

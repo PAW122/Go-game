@@ -6,8 +6,14 @@ const (
 	WorldDungeon  = "dungeon"
 )
 
+// OnlineVersion changes when the online lobby requires a coordinated client and server update.
+const OnlineVersion = 7
+
+const ActionVersionMismatch = "version_mismatch"
+
 type Message struct {
 	Action      string  `json:"action"`
+	Version     int     `json:"version,omitempty"`
 	Direction   int     `json:"direction,omitempty"`
 	X           float32 `json:"x,omitempty"`
 	Y           float32 `json:"y,omitempty"`
@@ -18,22 +24,27 @@ type Message struct {
 	PlayerSrcX  float32 `json:"player_src_x,omitempty"`
 	PlayerSrcY  float32 `json:"player_src_y,omitempty"`
 
-	Name           string        `json:"name,omitempty"`
-	Token          string        `json:"token,omitempty"`
-	Room           string        `json:"room,omitempty"`
-	Host           string        `json:"host,omitempty"`
-	Target         string        `json:"target,omitempty"`
-	InviteID       string        `json:"invite_id,omitempty"`
-	Text           string        `json:"text,omitempty"`
-	Players        []Presence    `json:"players,omitempty"`
-	States         []PlayerState `json:"states,omitempty"`
-	Dungeon        *DungeonFloor `json:"dungeon,omitempty"`
-	Seq            uint64        `json:"seq,omitempty"`
-	ClientTime     int64         `json:"client_time,omitempty"`
-	ServerTime     int64         `json:"server_time,omitempty"`
-	MusicEpoch     int64         `json:"music_epoch,omitempty"`
-	Moving         bool          `json:"moving,omitempty"`
-	AnimationStart int64         `json:"animation_start,omitempty"`
+	Name           string             `json:"name,omitempty"`
+	Token          string             `json:"token,omitempty"`
+	Room           string             `json:"room,omitempty"`
+	Host           string             `json:"host,omitempty"`
+	Target         string             `json:"target,omitempty"`
+	InviteID       string             `json:"invite_id,omitempty"`
+	Text           string             `json:"text,omitempty"`
+	Players        []Presence         `json:"players,omitempty"`
+	States         []PlayerState      `json:"states,omitempty"`
+	Dungeon        *DungeonFloor      `json:"dungeon,omitempty"`
+	Item           ItemKind           `json:"item,omitempty"`
+	Combat         *DungeonCombat     `json:"combat,omitempty"`
+	Attack         *DungeonAttack     `json:"attack,omitempty"`
+	Projectile     *DungeonProjectile `json:"projectile,omitempty"`
+	Impact         *DungeonImpact     `json:"impact,omitempty"`
+	Seq            uint64             `json:"seq,omitempty"`
+	ClientTime     int64              `json:"client_time,omitempty"`
+	ServerTime     int64              `json:"server_time,omitempty"`
+	MusicEpoch     int64              `json:"music_epoch,omitempty"`
+	Moving         bool               `json:"moving,omitempty"`
+	AnimationStart int64              `json:"animation_start,omitempty"`
 }
 
 type PlayerState struct {

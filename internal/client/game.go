@@ -11,7 +11,6 @@ import (
 	"game/internal/controls"
 	"game/internal/gameclient"
 	"game/internal/interactions/mouse"
-	"game/internal/player"
 	"game/internal/protocol"
 	"game/internal/types"
 	"game/internal/ui"
@@ -30,29 +29,30 @@ const (
 )
 
 type game struct {
-	world           worldmap.Map
-	lobbyWorld      worldmap.Map
-	practiceWorld   worldmap.Map
-	zone            string
-	assets          *assetsmanager.AssetsManager
-	grass           rl.Texture2D
-	chest           rl.Texture2D
-	lobbyTerrain    rl.Texture2D
-	portal          rl.Texture2D
-	portalEffect    rl.Texture2D
-	mailbox         rl.Texture2D
-	inviteDoor      rl.Texture2D
-	playerTexture   rl.Texture2D
-	slimeTexture    rl.Texture2D
-	skeletonTexture rl.Texture2D
-	heart           rl.Texture2D
-	book            rl.Texture2D
-	tools           rl.Texture2D
-	music           rl.Music
-	musicPaused     bool
-	musicEpoch      int64
-	musicCheck      time.Time
-	chatFont        rl.Font
+	world             worldmap.Map
+	lobbyWorld        worldmap.Map
+	practiceWorld     worldmap.Map
+	zone              string
+	assets            *assetsmanager.AssetsManager
+	grass             rl.Texture2D
+	chest             rl.Texture2D
+	lobbyTerrain      rl.Texture2D
+	portal            rl.Texture2D
+	portalEffect      rl.Texture2D
+	mailbox           rl.Texture2D
+	inviteDoor        rl.Texture2D
+	playerTexture     rl.Texture2D
+	slimeTexture      rl.Texture2D
+	skeletonTexture   rl.Texture2D
+	combatItemTexture rl.Texture2D
+	heart             rl.Texture2D
+	book              rl.Texture2D
+	tools             rl.Texture2D
+	music             rl.Music
+	musicPaused       bool
+	musicEpoch        int64
+	musicCheck        time.Time
+	chatFont          rl.Font
 
 	playerSrc, playerDest rl.Rectangle
 	moving, wasMoving     bool
@@ -69,12 +69,20 @@ type game struct {
 	bindings              controls.Bindings
 	quit                  bool
 	buttons               types.ButtonList
-	stats                 types.PlayerObj
 	settings              types.Settings
 	lobbyMenu             ui.LobbyMenu
 	notices               []ui.LobbyNotice
 	lobbyStatus           string
 	dungeonFloor          *protocol.DungeonFloor
+	dungeonCrateIndex     []int
+	dungeonDoorIndex      []int
+	dungeonMap            dungeonMinimap
+	dungeonMapMode        minimapMode
+	dungeonShopOpen       bool
+	hotbarSlot            int
+	nextItemUse           time.Time
+	bowDrawStarted        time.Time
+	playerHurtUntil       time.Time
 	localLobby            *server.Lobby
 	dungeonEntryUntil     time.Time
 	waitingToEnterDungeon bool
@@ -142,8 +150,8 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	g.bindings = initial.bindings
 	g.settings = types.Settings{
 		AudioVolume: initial.volume, MusicDisabled: noMusic, ItemListMaxSlots: 64, ShowFPS: initial.showFPS,
+		ShowEnemyPaths: initial.showEnemyPaths,
 	}
-	g.stats = player.GetDefaultStats()
 	g.playerSrc = rl.NewRectangle(0, 0, frameSize, frameSize)
 	g.playerDest = rl.NewRectangle(0, 0, 100, 100)
 	g.camera = rl.NewCamera2D(rl.NewVector2(screenWidth/2, screenHeight/2), rl.Vector2{}, 0, 1.5)
@@ -167,7 +175,10 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 		g.publishPosition()
 		g.render(g.onlineState.Players)
 	}
-	current := preferences{bindings: g.bindings, volume: g.settings.AudioVolume, showFPS: g.settings.ShowFPS}
+	current := preferences{
+		bindings: g.bindings, volume: g.settings.AudioVolume, showFPS: g.settings.ShowFPS,
+		showEnemyPaths: g.settings.ShowEnemyPaths,
+	}
 	if configPath != "" && current != initial {
 		if err := current.save(configPath); err != nil {
 			log.Printf("save player settings: %v", err)
@@ -197,11 +208,9 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 	rl.ClearBackground(background)
 	rl.BeginMode2D(g.camera)
 	g.drawScene(remotePlayers)
-	if g.zone == protocol.WorldPractice {
-		ui.DrawHealth(g.assets, g.stats, g.camera)
-	}
 	rl.EndMode2D()
 	g.buttons = g.buttons[:0]
+	var minimapBottom int32
 	if g.pause.IsOpen() {
 		g.pause.Draw(g.book, &g.bindings, &g.settings, &g.buttons, func() { g.quit = true })
 	} else if g.inventoryOpen {
@@ -210,14 +219,28 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 		g.lobbyMenu.Draw(g.book, &g.buttons, g.lobbyView())
 	} else {
 		g.drawStationLabels()
-		g.drawChat(remotePlayers)
 		g.drawDungeonLevel()
+		minimapBottom = g.drawDungeonMinimap()
+		if g.dungeonFloor != nil {
+			g.drawCombatHUD()
+			g.drawDungeonFeaturePrompt()
+			if g.dungeonShopOpen {
+				g.drawDungeonShop()
+			}
+		} else if g.zone == protocol.WorldPractice {
+			g.drawCombatVitals()
+		}
+		g.drawChat(remotePlayers)
+		if g.dungeonPlayerDown() && !g.chatOpen {
+			drawGameNotice("You are down. [E] Return to lobby", int32(rl.GetScreenHeight())/2+68)
+		}
 	}
 	g.handleButtons()
 	g.drawOnlineNotice()
 	if g.settings.ShowFPS {
-		rl.DrawRectangle(10, 10, 112, 33, rl.NewColor(18, 30, 36, 235))
-		rl.DrawFPS(17, 16)
+		fpsY := minimapBottom + 10
+		rl.DrawRectangle(10, fpsY, 112, 33, rl.NewColor(18, 30, 36, 235))
+		rl.DrawFPS(17, fpsY+6)
 	}
 	rl.EndDrawing()
 }

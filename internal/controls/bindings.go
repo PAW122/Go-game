@@ -15,10 +15,11 @@ const (
 	MoveRight
 	Inventory
 	ToggleMusic
+	ToggleMinimap
 	actionCount
 )
 
-var Actions = []Action{MoveUp, MoveDown, MoveLeft, MoveRight, Inventory, ToggleMusic}
+var Actions = []Action{MoveUp, MoveDown, MoveLeft, MoveRight, Inventory, ToggleMusic, ToggleMinimap}
 
 var actions = [actionCount]struct {
 	id        string
@@ -32,6 +33,7 @@ var actions = [actionCount]struct {
 	{"move_right", "Move right", rl.KeyD, rl.KeyRight},
 	{"inventory", "Open inventory", rl.KeyQ, rl.KeyNull},
 	{"music", "Pause / resume music", rl.KeyP, rl.KeyNull},
+	{"minimap", "Change minimap mode", rl.KeyM, rl.KeyNull},
 }
 
 func (a Action) Label() string {

@@ -2,15 +2,17 @@ package server
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
+	"game/internal/dungeon"
 	"game/internal/protocol"
 
 	"github.com/gorilla/websocket"
 )
 
 func TestSoloDungeonStartsAResumableRoomAndAdvances(t *testing.T) {
-	address, _ := onlineTestServer(t, reconnectGrace)
+	address, hub := onlineTestServer(t, reconnectGrace)
 	player, identity := onlineConnect(t, address, "Ala", "")
 	if initial := readOnlineAction(t, player, "room"); initial.Room != "" {
 		t.Fatal("the room should be created when entering the dungeon")
@@ -45,6 +47,11 @@ func TestSoloDungeonStartsAResumableRoomAndAdvances(t *testing.T) {
 	}
 	sendDungeonExitPosition(t, resumed, first)
 	sendOnline(t, resumed, next)
+	if rejected := readOnlineAction(t, resumed, "error"); rejected.Text != "Clear at least one combat room before using the portal" {
+		t.Fatalf("the portal should reject a floor with no cleared rooms, got %q", rejected.Text)
+	}
+	clearDungeonEncounterForTest(t, hub, first.Room, -1)
+	sendOnline(t, resumed, next)
 	second := readDungeonFloor(t, resumed, 2)
 	if second.Room != first.Room || second.World == first.World || len(second.States) != 0 {
 		t.Fatal("the second floor should keep the room and reset positions")
@@ -67,7 +74,7 @@ func TestSoloDungeonStartsAResumableRoomAndAdvances(t *testing.T) {
 }
 
 func TestSharedDungeonSynchronizesFloorForAllMembers(t *testing.T) {
-	address, _ := onlineTestServer(t, reconnectGrace)
+	address, hub := onlineTestServer(t, reconnectGrace)
 	host, hostIdentity := onlineConnect(t, address, "Ala", "")
 	guest, guestIdentity := onlineConnect(t, address, "Jan", "")
 	lobby := onlineJoinRoom(t, host, hostIdentity.ID, guest, guestIdentity.ID)
@@ -81,6 +88,13 @@ func TestSharedDungeonSynchronizesFloorForAllMembers(t *testing.T) {
 	if first.Room != lobby.Room || peerFirst.Room != first.Room || !reflect.DeepEqual(peerFirst.Dungeon, first.Dungeon) {
 		t.Fatal("host and guest should receive the same first floor in their room")
 	}
+	if first.Dungeon.Layout != protocol.DungeonLayoutClassic {
+		t.Errorf("first floor layout = %q, want classic", first.Dungeon.Layout)
+	}
+	solo := dungeon.Generate(first.Dungeon.Seed, first.Dungeon.Level)
+	if len(first.Dungeon.Enemies) <= len(solo.Enemies) {
+		t.Errorf("two-player floor has %d enemies, solo floor has %d", len(first.Dungeon.Enemies), len(solo.Enemies))
+	}
 
 	next := protocol.Message{Action: "dungeon_next", Room: first.Room, World: first.World}
 	sendOnline(t, guest, next)
@@ -88,12 +102,39 @@ func TestSharedDungeonSynchronizesFloorForAllMembers(t *testing.T) {
 		t.Fatalf("guest portal interaction should be rejected, got %q", rejected.Text)
 	}
 	sendDungeonExitPosition(t, host, first)
+	clearDungeonEncounterForTest(t, hub, first.Room, -1)
 	sendOnline(t, host, next)
 	second := readDungeonFloor(t, host, 2)
 	peerSecond := readDungeonFloor(t, guest, 2)
 	if peerSecond.Room != second.Room || !reflect.DeepEqual(peerSecond.Dungeon, second.Dungeon) || second.Dungeon.Seed == first.Dungeon.Seed {
 		t.Fatal("host and guest should receive the same newly seeded second floor")
 	}
+	if second.Dungeon.Layout != protocol.DungeonLayoutCastle {
+		t.Errorf("second floor layout = %q, want castle", second.Dungeon.Layout)
+	}
+}
+
+func clearDungeonEncounterForTest(t *testing.T, hub *onlineHub, roomID string, enemyIndex int) {
+	t.Helper()
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	room := hub.rooms[roomID]
+	if room == nil || room.combat == nil || len(room.combat.doors.rooms) == 0 {
+		t.Fatal("test floor has no combat encounter")
+	}
+	for _, encounter := range room.combat.doors.rooms {
+		if enemyIndex < 0 || slices.Contains(encounter.enemies, enemyIndex) {
+			for _, index := range encounter.enemies {
+				room.combat.enemyHP[index] = 0
+			}
+			if len(room.combat.doors.waves) > 0 {
+				room.combat.doors.waves[encounter.room] = room.dungeon.Rooms[encounter.room].Waves
+			}
+			room.refreshDungeonDoors()
+			return
+		}
+	}
+	t.Fatal("test enemy is not part of a combat encounter")
 }
 
 func readDungeonFloor(t *testing.T, conn *websocket.Conn, level int) protocol.Message {

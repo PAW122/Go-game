@@ -71,7 +71,25 @@ func (g *game) pollOnline() {
 			g.enterWorld(state.World)
 		}
 	}
+	correction := state.DungeonCorrection
+	if g.dungeonFloor != nil && correction.Seq != 0 && correction.Seq != previous.DungeonCorrection.Seq &&
+		correction.World == g.zone {
+		g.playerDest.X, g.playerDest.Y = correction.X, correction.Y
+		g.lastPosition = protocol.PlayerState{}
+		g.updateCamera()
+	}
 	g.updateDungeonEntry(previous)
+	g.notifyDungeonRoomSeal(previous)
+	g.dungeonMap.revealClearedFloor(g.dungeonFloor, state.Combat)
+	if state.VersionMismatch && !previous.VersionMismatch {
+		g.finishDungeonEntry(state.Status)
+	}
+	if !roomChanged && state.World == previous.World && state.Combat != nil && previous.Combat != nil {
+		current, before := state.Combat.Vitals, previous.Combat.Vitals
+		if current.HP < before.HP || current.Armor < before.Armor {
+			g.playerHurtUntil = time.Now().Add(180 * time.Millisecond)
+		}
+	}
 	if g.dungeonFloor != nil && state.CommandErrorVersion != previous.CommandErrorVersion && state.CommandError != "" {
 		g.notify(state.CommandError)
 	}
@@ -138,7 +156,11 @@ func (g *game) drawOnlineNotice() {
 		notice = "Lobby invite received. Open the Multiplayer tab."
 	}
 	if notice != "" {
-		drawGameNotice(notice, int32(rl.GetScreenHeight())-60)
+		y := int32(rl.GetScreenHeight()) - 60
+		if g.dungeonFloor != nil {
+			y -= combatHUDHeight
+		}
+		drawGameNotice(notice, y)
 	}
 }
 

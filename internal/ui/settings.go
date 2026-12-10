@@ -102,21 +102,25 @@ func setMusicVolume(settings *types.Settings, progress float32) {
 
 func (menu *PauseMenu) drawInterface(page rl.Rectangle, settings *types.Settings, buttons *types.ButtonList) {
 	drawPauseHeading("UI", page)
-	row := pauseRow(page, 92)
+	drawInterfaceToggle(pauseRow(page, 92), "Show FPS", &settings.ShowFPS, buttons)
+	drawInterfaceToggle(pauseRow(page, 148), "Show enemy paths", &settings.ShowEnemyPaths, buttons)
+	drawPauseButton(pauseRow(page, 230), "Back", false, buttons, menu.Escape)
+}
+
+func drawInterfaceToggle(row rl.Rectangle, label string, enabled *bool, buttons *types.ButtonList) {
 	if rl.CheckCollisionPointRec(rl.GetMousePosition(), row) {
 		rl.DrawRectangleRec(row, pauseHover)
 	}
 	box := rl.NewRectangle(row.X+9, row.Y+9, 26, 26)
 	rl.DrawRectangleRec(box, pausePaper)
 	rl.DrawRectangleLinesEx(box, 2, pauseInk)
-	if settings.ShowFPS {
+	if *enabled {
 		rl.DrawLineEx(rl.NewVector2(box.X+5, box.Y+13), rl.NewVector2(box.X+11, box.Y+20), 3, pauseInk)
 		rl.DrawLineEx(rl.NewVector2(box.X+11, box.Y+20), rl.NewVector2(box.X+21, box.Y+6), 3, pauseInk)
 	}
-	rl.DrawText("Show FPS", int32(row.X+47), int32(row.Y+11), 22, pauseInk)
+	rl.DrawText(label, int32(row.X+47), int32(row.Y+11), 22, pauseInk)
 	*buttons = append(*buttons, types.Button{
 		Rect:   row,
-		Action: func() { settings.ShowFPS = !settings.ShowFPS },
+		Action: func() { *enabled = !*enabled },
 	})
-	drawPauseButton(pauseRow(page, 230), "Back", false, buttons, menu.Escape)
 }

@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,7 +67,7 @@ func TestOnlineReconnectsAndResendsLatestPosition(t *testing.T) {
 			remoteID = "new-peer"
 		}
 		initial := []protocol.Message{
-			{Action: "set_id", ID: "local", Name: "Local", Token: resumeToken, ServerTime: nowOnServer()},
+			{Action: "set_id", ID: "local", Name: "Local", Token: resumeToken, Version: protocol.OnlineVersion, ServerTime: nowOnServer()},
 			{Action: "room", Room: roomID, World: protocol.WorldLobby, Host: "local", MusicEpoch: musicEpoch,
 				States: []protocol.PlayerState{{ID: remoteID, World: protocol.WorldLobby, X: 15, Seq: 1}}},
 			{Action: "loop", Room: roomID, World: protocol.WorldLobby, ID: remoteID, X: 35, Seq: 3},
@@ -116,7 +118,8 @@ func TestOnlineReconnectsAndResendsLatestPosition(t *testing.T) {
 		return state.Online && state.Room == roomID && state.RTT >= 10*time.Millisecond &&
 			len(state.Players) == 1 && state.Players[0].ID == "first-peer" && state.Players[0].X == 35
 	})
-	if initial := <-hellos; initial.Action != "hello" || initial.Name != "Local" || initial.Token != "" {
+	if initial := <-hellos; initial.Action != "hello" || initial.Version != protocol.OnlineVersion ||
+		initial.Name != "Local" || initial.Token != "" {
 		t.Fatal("invalid initial online handshake")
 	}
 	first := <-connected
@@ -138,8 +141,9 @@ func TestOnlineReconnectsAndResendsLatestPosition(t *testing.T) {
 	if resumed.ServerNow < time.Now().Add(9*time.Second).UnixMilli() || resumed.MusicEpoch != musicEpoch {
 		t.Fatal("server clock or music epoch was lost on resume")
 	}
-	if handshake := <-hellos; handshake.Action != "hello" || handshake.Token != resumeToken {
-		t.Fatal("reconnect did not present its resume token")
+	if handshake := <-hellos; handshake.Action != "hello" || handshake.Version != protocol.OnlineVersion ||
+		handshake.Token != resumeToken {
+		t.Fatal("reconnect did not present its version and resume token")
 	}
 	select {
 	case position := <-replayed:
@@ -149,6 +153,61 @@ func TestOnlineReconnectsAndResendsLatestPosition(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("server did not receive a position after resume")
+	}
+}
+
+func TestOnlineRejectsIncompatibleVersionWithoutReconnecting(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		reply       protocol.Message
+		statusWords string
+	}{
+		{"unversioned server", protocol.Message{Action: "set_id", ID: "local", Token: "token"}, "Update the server."},
+		{"older assignment", protocol.Message{Action: "set_id", ID: "local", Token: "token", Version: protocol.OnlineVersion - 1}, "Update it to"},
+		{"newer assignment", protocol.Message{Action: "set_id", ID: "local", Token: "token", Version: protocol.OnlineVersion + 1}, "Update the client"},
+		{"explicit rejection", protocol.Message{Action: protocol.ActionVersionMismatch, Version: protocol.OnlineVersion + 1}, "Update the client"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			upgrader := websocket.Upgrader{}
+			mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				var hello protocol.Message
+				if conn.ReadJSON(&hello) == nil {
+					_ = conn.WriteJSON(test.reply)
+				}
+			}))
+			defer mockServer.Close()
+			host, portText, err := net.SplitHostPort(mockServer.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := strconv.Atoi(portText)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			session := StartOnline(context.Background(), OnlineAddress{Host: host, Port: port}, "Local")
+			defer session.Close()
+			select {
+			case <-session.done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the client kept retrying an incompatible server")
+			}
+			snapshot := session.Snapshot()
+			if snapshot.Online || snapshot.RoomReady || snapshot.ID != "" || !snapshot.VersionMismatch ||
+				!strings.Contains(snapshot.Status, test.statusWords) {
+				t.Fatalf("the client did not keep the version error while offline: %+v", snapshot)
+			}
+			if count := attempts.Load(); count != 1 {
+				t.Fatalf("connected %d times to an incompatible server, want one", count)
+			}
+		})
 	}
 }
 
@@ -287,7 +346,7 @@ func TestTwoOnlineClientsShareRoomOverLocalServer(t *testing.T) {
 	waitForOnlineState(t, first, func(state OnlineSnapshot) bool { return len(state.Presence) == 1 })
 }
 
-func TestSoloOnlineClientLoadsAndAdvancesDungeon(t *testing.T) {
+func TestSoloOnlineClientLoadsDungeonAndKeepsItsEncounterGate(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	lobby, err := server.StartLobby(ctx)
@@ -304,17 +363,25 @@ func TestSoloOnlineClientLoadsAndAdvancesDungeon(t *testing.T) {
 		t.Fatal("could not enter the dungeon from a solo lobby")
 	}
 	first := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.Dungeon != nil })
-	if first.Dungeon.Level != 1 || first.Room == "" || first.Host != player.ID ||
+	if first.Dungeon.Level != 1 || first.Dungeon.Layout != protocol.DungeonLayoutClassic ||
+		first.Room == "" || first.Host != player.ID ||
 		first.World != protocol.DungeonWorld(1) || !first.Dungeon.Valid() {
-		t.Fatal("the initial dungeon snapshot did not include a valid floor and owned room")
+		t.Fatal("the initial dungeon snapshot did not include a valid classic floor and owned room")
 	}
-	if len(first.Dungeon.Enemies) == 0 {
-		t.Fatal("the initial dungeon snapshot did not include enemies")
+	if len(first.Dungeon.Rooms) == 0 || len(first.Dungeon.Enemies) == 0 || len(first.Dungeon.Doors) == 0 {
+		t.Fatal("the initial dungeon snapshot did not include rooms, enemies and encounter doors")
 	}
+	if !first.Combat.Valid(first.Dungeon) || first.Combat.Vitals != protocol.DefaultVitals() {
+		t.Fatal("the run did not start with the correct combat state")
+	}
+	firstRoom := first.Dungeon.Rooms[0]
 	firstEnemy := first.Dungeon.Enemies[0]
 	first.Dungeon.Tiles = ""
+	first.Dungeon.Rooms[0] = protocol.DungeonRoom{}
 	first.Dungeon.Enemies[0] = protocol.EnemySpawn{}
-	if floor := session.Snapshot().Dungeon; !floor.Valid() || len(floor.Enemies) == 0 || floor.Enemies[0] != firstEnemy {
+	if floor := session.Snapshot().Dungeon; !floor.Valid() ||
+		len(floor.Rooms) == 0 || floor.Rooms[0] != firstRoom ||
+		len(floor.Enemies) == 0 || floor.Enemies[0] != firstEnemy {
 		t.Fatal("editing the snapshot changed the active floor")
 	}
 	if !session.Chat("Ready to descend") {
@@ -331,15 +398,12 @@ func TestSoloOnlineClientLoadsAndAdvancesDungeon(t *testing.T) {
 	if !session.NextDungeon() {
 		t.Fatal("could not request the next floor")
 	}
-	second := waitForOnlineState(t, session, func(state OnlineSnapshot) bool {
-		return state.Dungeon != nil && state.Dungeon.Level == 2
+	blocked := waitForOnlineState(t, session, func(state OnlineSnapshot) bool {
+		return state.CommandErrorVersion > first.CommandErrorVersion
 	})
-	if second.Room != first.Room || second.World != protocol.DungeonWorld(2) ||
-		len(second.Chat) != 0 || second.Self.ID != "" {
-		t.Fatal("the new floor changed the owned room or kept data from the previous floor")
-	}
-	if len(second.Dungeon.Enemies) == 0 {
-		t.Fatal("the new floor did not include enemies")
+	if blocked.Room != first.Room || blocked.World != first.World ||
+		blocked.CommandError != "Clear at least one combat room before using the portal" {
+		t.Fatalf("the portal did not require a cleared encounter: %+v", blocked)
 	}
 
 	session.mu.Lock()
@@ -349,11 +413,13 @@ func TestSoloOnlineClientLoadsAndAdvancesDungeon(t *testing.T) {
 		t.Fatal(err)
 	}
 	offline := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return !state.Online })
-	if !reflect.DeepEqual(offline.Dungeon, second.Dungeon) || session.NextDungeon() {
+	if !reflect.DeepEqual(offline.Dungeon, blocked.Dungeon) || session.NextDungeon() {
 		t.Fatal("the disconnected client lost the floor or accepted a portal command")
 	}
 	resumed := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.RoomReady })
-	if resumed.ID != player.ID || resumed.Room != second.Room || !reflect.DeepEqual(resumed.Dungeon, second.Dungeon) {
+	if resumed.ID != player.ID || resumed.Room != blocked.Room || !reflect.DeepEqual(resumed.Dungeon, blocked.Dungeon) ||
+		!resumed.Combat.Valid(resumed.Dungeon) || !slices.Equal(resumed.Combat.EnemyHP, blocked.Combat.EnemyHP) ||
+		!slices.Equal(resumed.Combat.CrateHP, blocked.Combat.CrateHP) {
 		t.Fatal("the resumed session did not restore the same dungeon floor")
 	}
 
@@ -361,8 +427,8 @@ func TestSoloOnlineClientLoadsAndAdvancesDungeon(t *testing.T) {
 		t.Fatal("could not leave the dungeon room")
 	}
 	left := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.Room == "" })
-	if left.Dungeon != nil {
-		t.Fatal("the dungeon remained in the snapshot after leaving the room")
+	if left.Dungeon != nil || left.Combat != nil {
+		t.Fatal("the dungeon or combat remained in the snapshot after leaving the room")
 	}
 }
 

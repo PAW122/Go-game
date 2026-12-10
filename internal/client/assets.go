@@ -23,6 +23,7 @@ func (g *game) loadAssets() error {
 		{"assets/Characters/Basic Charakter Spritesheet.png", &g.playerTexture},
 		{"assets/dungeon/enemies/slime.png", &g.slimeTexture},
 		{"assets/dungeon/enemies/skeleton.png", &g.skeletonTexture},
+		{"assets/dungeon/items.png", &g.combatItemTexture},
 		{"assets/Objects/hart.png", &g.heart},
 		{"assets/Pixel_Paper_v1.0/2 Spritesheet/1_v2.png", &g.book},
 		{"assets/Objects/Basic_tools_and_meterials.png", &g.tools},
@@ -90,7 +91,7 @@ func (g *game) unloadAssets() {
 		rl.CloseAudioDevice()
 	}
 	for _, texture := range []rl.Texture2D{
-		g.tools, g.book, g.heart, g.skeletonTexture, g.slimeTexture, g.playerTexture,
+		g.tools, g.book, g.heart, g.combatItemTexture, g.skeletonTexture, g.slimeTexture, g.playerTexture,
 		g.inviteDoor, g.mailbox, g.portalEffect, g.portal, g.lobbyTerrain, g.chest, g.grass,
 	} {
 		if rl.IsTextureReady(texture) {

@@ -2,8 +2,8 @@ package dungeon
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,15 +21,33 @@ func TestGenerateReproducesLayout(t *testing.T) {
 	if Generate(315, 2).Tiles == first.Tiles {
 		t.Error("different level produced the same layout")
 	}
+	if Generate(315, 2).Tiles == Generate(316, 2).Tiles {
+		t.Error("different seed produced the same castle layout")
+	}
+}
+
+func TestGenerateAlternatesLayouts(t *testing.T) {
+	for level, want := range []protocol.DungeonLayout{
+		protocol.DungeonLayoutClassic, protocol.DungeonLayoutCastle,
+		protocol.DungeonLayoutClassic, protocol.DungeonLayoutCastle,
+	} {
+		floor := Generate(315, level+1)
+		if floor.Layout != want {
+			t.Errorf("floor %d uses layout %q, want %q", floor.Level, floor.Layout, want)
+		}
+	}
 }
 
 func TestGeneratedFloorsAreConnectedAndEnclosed(t *testing.T) {
 	for seed := int64(-20); seed < 80; seed++ {
 		for level := 1; level <= 3; level++ {
 			t.Run(fmt.Sprintf("seed_%d_level_%d", seed, level), func(t *testing.T) {
-				floor := Generate(seed, level)
+				floor := GenerateForParty(seed, level, 10)
 				if floor.Seed != seed || floor.Level != level || !floor.Valid() {
 					t.Fatal("invalid floor or missing generation metadata")
+				}
+				if floor.Width != 96 || floor.Height != 96 {
+					t.Errorf("floor size is %d×%d, want 96×96", floor.Width, floor.Height)
 				}
 				for column := 0; column < floor.Width; column++ {
 					if floor.Walkable(protocol.Tile{Column: column}) ||
@@ -50,13 +68,27 @@ func TestGeneratedFloorsAreConnectedAndEnclosed(t *testing.T) {
 				if distance := distances[floor.Exit]; distance < 3*cellSize {
 					t.Errorf("exit is only %d steps away", distance)
 				}
+				for _, portal := range [...]protocol.Tile{floor.Spawn, floor.Exit} {
+					if !slices.ContainsFunc(floor.Rooms, func(room protocol.DungeonRoom) bool {
+						return room.Contains(portal)
+					}) {
+						t.Errorf("no room metadata contains portal %+v", portal)
+					}
+					for row := portal.Row - 4; row <= portal.Row+4; row++ {
+						for column := portal.Column - 4; column <= portal.Column+4; column++ {
+							if !floor.Walkable(protocol.Tile{Column: column, Row: row}) {
+								t.Fatalf("portal %+v has no clear 9×9 gathering area", portal)
+							}
+						}
+					}
+				}
 			})
 		}
 	}
 }
 
 func TestGeneratedRoomsHaveSpaceForCombat(t *testing.T) {
-	const roomSide = 10
+	const roomSide = 17
 	for seed := int64(0); seed < 10; seed++ {
 		floor := Generate(seed, 1)
 		roomCount := 0
@@ -67,63 +99,80 @@ func TestGeneratedRoomsHaveSpaceForCombat(t *testing.T) {
 				}
 			}
 		}
-		if roomCount < 8 || roomCount > 11 {
-			t.Errorf("seed %d: found %d rooms with an open %d×%d square, want 8–11", seed, roomCount, roomSide, roomSide)
+		if roomCount < 12 || roomCount > 16 {
+			t.Errorf("seed %d: found %d rooms with an open %d×%d square, want 12–16", seed, roomCount, roomSide, roomSide)
+		}
+		if len(floor.Rooms) != roomCount {
+			t.Errorf("seed %d: metadata has %d rooms, map has %d", seed, len(floor.Rooms), roomCount)
 		}
 	}
 }
 
-func TestEnemySpawnsStayInsideSelectedRooms(t *testing.T) {
-	cellAt := func(tile protocol.Tile) protocol.Tile {
-		return protocol.Tile{Column: tile.Column / cellSize, Row: tile.Row / cellSize}
-	}
-	for seed := int64(0); seed < 20; seed++ {
-		floor := Generate(seed, 1)
-		byRoom := make(map[protocol.Tile][]protocol.Tile)
-		for _, enemy := range floor.Enemies {
-			cell := cellAt(enemy.Tile)
-			if cell == cellAt(floor.Spawn) || cell == cellAt(floor.Exit) {
-				t.Fatalf("seed %d: enemy spawned in the entrance or exit room", seed)
+func TestCastleSideRoomsCanBeReachedAroundHall(t *testing.T) {
+	for seed := int64(-20); seed < 80; seed++ {
+		floor := Generate(seed, 2)
+		if len(floor.Rooms) < 11 {
+			t.Fatalf("seed %d: got %d castle rooms, want at least 11", seed, len(floor.Rooms))
+		}
+		hall := floor.Rooms[0]
+		if hall.Width*hall.Height > 1200 {
+			t.Fatalf("seed %d: hall occupies %d tiles", seed, hall.Width*hall.Height)
+		}
+		withoutHall := *floor
+		tiles := []byte(floor.Tiles)
+		paintArea(tiles, room{left: hall.Column, top: hall.Row, width: hall.Width, height: hall.Height}, '#')
+		withoutHall.Tiles = string(tiles)
+		distances := walkDistances(&withoutHall)
+		if _, ok := distances[floor.Exit]; !ok {
+			t.Fatalf("seed %d: castle exit cannot be reached without crossing the hall", seed)
+		}
+		for i, side := range floor.Rooms[1:] {
+			if min(side.Width, side.Height) < 15 {
+				t.Fatalf("seed %d: castle room %d is too narrow (%d by %d)", seed, i+1, side.Width, side.Height)
 			}
-			for row := enemy.Tile.Row - 2; row <= enemy.Tile.Row+2; row++ {
-				for column := enemy.Tile.Column - 2; column <= enemy.Tile.Column+2; column++ {
-					if !floor.Walkable(protocol.Tile{Column: column, Row: row}) {
-						t.Fatalf("seed %d: enemy at %+v is too close to a wall", seed, enemy.Tile)
+			center := protocol.Tile{Column: side.Column + side.Width/2, Row: side.Row + side.Height/2}
+			if _, ok := distances[center]; !ok {
+				t.Fatalf("seed %d: castle room %d cannot be reached without crossing the hall", seed, i+1)
+			}
+		}
+	}
+}
+
+func TestCastleHasLongGalleriesAndPillars(t *testing.T) {
+	for seed := int64(0); seed < 20; seed++ {
+		floor := Generate(seed, 2)
+		const galleryLength = 70
+		gallery := strings.Repeat(".", galleryLength)
+		pillars, galleryRows := 0, 0
+		for row := range floor.Height {
+			tiles := floor.Tiles[row*floor.Width : (row+1)*floor.Width]
+			if strings.Contains(tiles, gallery) {
+				galleryRows++
+			}
+			if row+4 > floor.Height {
+				continue
+			}
+			for column := 0; column+4 <= floor.Width; column++ {
+				start := row*floor.Width + column
+				if floor.Tiles[start:start+4] == "...." &&
+					floor.Tiles[start+floor.Width:start+floor.Width+4] == ".##." &&
+					floor.Tiles[start+2*floor.Width:start+2*floor.Width+4] == ".##." &&
+					floor.Tiles[start+3*floor.Width:start+3*floor.Width+4] == "...." {
+					pillars++
+					pillar := protocol.Tile{Column: column + 1, Row: row + 1}
+					if !slices.ContainsFunc(floor.Rooms, func(room protocol.DungeonRoom) bool {
+						return room.Contains(pillar)
+					}) {
+						t.Errorf("seed %d: no room metadata contains pillar at %+v", seed, pillar)
 					}
 				}
 			}
-			for _, other := range byRoom[cell] {
-				dx, dy := enemy.Tile.Column-other.Column, enemy.Tile.Row-other.Row
-				if dx > -3 && dx < 3 && dy > -3 && dy < 3 {
-					t.Fatalf("seed %d: enemy spawns %+v and %+v are too close", seed, enemy.Tile, other)
-				}
-			}
-			byRoom[cell] = append(byRoom[cell], enemy.Tile)
 		}
-		if len(byRoom) < 3 || len(byRoom) > 5 {
-			t.Errorf("seed %d: got %d populated rooms, want 3–5", seed, len(byRoom))
+		if galleryRows < 7 {
+			t.Errorf("seed %d: found %d rows with %d open tiles, want at least 7", seed, galleryRows, galleryLength)
 		}
-		for cell, positions := range byRoom {
-			if len(positions) < 2 || len(positions) > 4 {
-				t.Errorf("seed %d: room %+v has %d enemies, want 2–4", seed, cell, len(positions))
-			}
-		}
-	}
-}
-
-func TestCombatRoomEnemyCountScalesWithArea(t *testing.T) {
-	for _, test := range []struct {
-		width, height, count int
-	}{
-		{10, 10, 2},
-		{10, 13, 3},
-		{13, 13, 4},
-	} {
-		bounds := room{left: 2, top: 2, width: test.width, height: test.height}
-		random := rand.New(rand.NewPCG(123, 1))
-		enemies := spawnEnemies(random, []room{bounds}, protocol.Tile{}, protocol.Tile{})
-		if len(enemies) != test.count {
-			t.Errorf("%d×%d room has %d enemies, want %d", test.width, test.height, len(enemies), test.count)
+		if pillars != 8 {
+			t.Errorf("seed %d: found %d freestanding pillars, want 8", seed, pillars)
 		}
 	}
 }

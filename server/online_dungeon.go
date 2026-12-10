@@ -51,8 +51,18 @@ func (h *onlineHub) advanceDungeon(player *onlinePlayer, roomID, world string) {
 		player.showError("Only the host can open the next floor")
 		return
 	}
+	if player.combat.vitals.HP == 0 {
+		return
+	}
 	if !atDungeonExit(player.position, room.dungeon.Exit) {
 		player.showError("Move closer to the next floor portal")
+		return
+	}
+	if room.refreshDungeonDoors() {
+		h.broadcastDungeonCombat(room, time.Now())
+	}
+	if reason := room.dungeonPortalBlockReason(); reason != "" {
+		player.showError(reason)
 		return
 	}
 	if floor := generateDungeonFloor(player, room.dungeon.Level+1); floor != nil {
@@ -66,7 +76,12 @@ func generateDungeonFloor(player *onlinePlayer, level int) *protocol.DungeonFloo
 		player.showError("Could not generate the dungeon floor")
 		return nil
 	}
-	return dungeon.Generate(int64(binary.LittleEndian.Uint64(seed[:])), level)
+	partySize := 1
+	if room := player.room; room != nil {
+		// Players in their reconnect grace period are still part of the room.
+		partySize = len(room.members)
+	}
+	return dungeon.GenerateForParty(int64(binary.LittleEndian.Uint64(seed[:])), level, partySize)
 }
 
 func dungeonPositionWalkable(floor *protocol.DungeonFloor, x, y float32) bool {
