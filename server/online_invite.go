@@ -24,6 +24,10 @@ func (h *onlineHub) sendInvite(from, to *onlinePlayer) {
 		return
 	}
 	from.lastInvite = now
+	if from.room != nil && from.room.dungeon != nil {
+		from.showError("Return to the lobby before inviting players")
+		return
+	}
 	if to == nil || to == from || to.session == nil || to.session.stopped || to.room != nil {
 		from.showError("That player is unavailable for an invitation")
 		return

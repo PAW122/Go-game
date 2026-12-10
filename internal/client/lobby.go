@@ -7,6 +7,7 @@ import (
 
 	"game/internal/protocol"
 	"game/internal/ui"
+	"game/internal/worldmap"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -44,19 +45,23 @@ func tileCenter(column, row int) rl.Vector2 {
 }
 
 func (g *game) enterWorld(zone string) {
-	g.zone = zone
-	spawn := g.lobbySpawn()
-	g.world = g.lobbyWorld
+	g.dungeonFloor = nil
 	if zone == protocol.WorldPractice {
-		spawn = g.practiceSpawn()
-		g.world = g.practiceWorld
+		g.enterScene(zone, g.practiceWorld, g.practiceSpawn())
+		return
 	}
+	g.enterScene(zone, g.lobbyWorld, g.lobbySpawn())
+}
+
+func (g *game) enterScene(zone string, world worldmap.Map, spawn rl.Vector2) {
+	g.zone, g.world = zone, world
 	g.playerDest.X, g.playerDest.Y = spawn.X, spawn.Y
 	g.direction, g.frame, g.animationStart = 0, 0, 0
 	g.lastPosition = protocol.PlayerState{}
 	g.playerSrc.X, g.playerSrc.Y = 0, 0
 	g.movement = rl.Vector2{}
 	g.moving = false
+	g.closeChat()
 	g.lobbyMenu.Close()
 	g.updateCamera()
 }
@@ -105,11 +110,20 @@ func (g *game) stations() []station {
 	if g.zone == protocol.WorldLobby {
 		return lobbyStations
 	}
+	if g.dungeonFloor != nil {
+		exit := g.dungeonFloor.Exit
+		return []station{{column: exit.Column, row: exit.Row, label: "Next floor"}}
+	}
 	return practiceStations
 }
 
 func (g *game) nearbyStation() int {
-	nearest, maxDistance := -1, float32(36*36)
+	radius := 36
+	if g.dungeonFloor != nil {
+		// Leave room for the interval between position updates to the server.
+		radius = 30
+	}
+	nearest, maxDistance := -1, float32(radius*radius)
 	for index, object := range g.stations() {
 		point := tileCenter(object.column, object.row)
 		dx, dy := point.X-g.playerDest.X, point.Y-g.playerDest.Y
@@ -126,13 +140,17 @@ func (g *game) interact() bool {
 		return false
 	}
 	object := g.stations()[index]
+	if g.dungeonFloor != nil {
+		g.requestNextDungeonFloor()
+		return true
+	}
 	if g.zone == protocol.WorldPractice {
 		g.requestWorld(protocol.WorldLobby)
 		return true
 	}
 	g.lobbyStatus = ""
 	if object.page == ui.LobbyStart {
-		g.lobbyStatus = "Enter the practice map. The portal inside brings you back to the island."
+		g.lobbyStatus = "Explore the dungeon and find the portal to the next floor."
 	}
 	g.lobbyMenu.Open(object.page)
 	return true
@@ -140,12 +158,14 @@ func (g *game) interact() bool {
 
 func (g *game) lobbyView() ui.LobbyView {
 	var start func()
-	if g.onlineState.Room == "" || g.onlineState.Host == g.onlineState.ID {
-		start = func() { g.requestWorld(protocol.WorldPractice) }
-	}
 	status := g.lobbyStatus
-	if start == nil {
+	switch {
+	case !g.dungeonEntryUntil.IsZero():
+		status = "Opening the dungeon..."
+	case g.onlineState.Room != "" && g.onlineState.Host != g.onlineState.ID:
 		status = "Waiting for the lobby host to start."
+	default:
+		start = g.startDungeon
 	}
 	return ui.LobbyView{
 		Notices:     g.notices,

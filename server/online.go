@@ -258,6 +258,10 @@ func (h *onlineHub) handle(player *onlinePlayer, session *onlineSession, message
 		}
 	case "world":
 		h.setRoomWorld(player, message.World)
+	case "dungeon_enter":
+		h.enterDungeon(player, message.Room)
+	case "dungeon_next":
+		h.advanceDungeon(player, message.Room, message.World)
 	case "loop":
 		h.updateRoomPosition(player, message)
 	case "chat":

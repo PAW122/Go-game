@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,8 +38,9 @@ type OnlineAddress struct {
 
 type OnlineSnapshot struct {
 	ID, Name, Room, Host, World string
-	Online                      bool
-	Status                      string
+	Online, RoomReady           bool
+	Status, CommandError        string
+	CommandErrorVersion         uint64
 	MusicEpoch, ServerNow       int64
 	RTT                         time.Duration
 	Self                        protocol.PlayerState
@@ -46,6 +48,7 @@ type OnlineSnapshot struct {
 	Presence, RoomMembers       []protocol.Presence
 	Invites                     []protocol.Message
 	Chat                        map[string]protocol.Message
+	Dungeon                     *protocol.DungeonFloor
 }
 
 // Online maintains a resumable connection and publishes copies of its state.
@@ -101,6 +104,12 @@ func (o *Online) Snapshot() OnlineSnapshot {
 	defer o.mu.Unlock()
 	now := time.Now()
 	snapshot := o.state
+	snapshot.RoomReady = o.state.Online && o.roomReceived
+	if o.state.Dungeon != nil {
+		floor := *o.state.Dungeon
+		floor.Enemies = slices.Clone(floor.Enemies)
+		snapshot.Dungeon = &floor
+	}
 	snapshot.ServerNow = now.UnixMilli()
 	if !o.clockLocal.IsZero() {
 		snapshot.ServerNow = o.clockServer.Add(now.Sub(o.clockLocal)).UnixMilli()
@@ -161,6 +170,16 @@ func (o *Online) SetWorld(world string) bool {
 	return o.queue(protocol.Message{Action: "world", World: world})
 }
 
+// EnterDungeon requests a server-generated floor for the current lobby or solo player.
+func (o *Online) EnterDungeon() bool {
+	return o.queue(protocol.Message{Action: "dungeon_enter"})
+}
+
+// NextDungeon asks the server to advance the current dungeon room.
+func (o *Online) NextDungeon() bool {
+	return o.queue(protocol.Message{Action: "dungeon_next"})
+}
+
 func (o *Online) Chat(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > protocol.MaxChatRunes {
@@ -178,6 +197,16 @@ func (o *Online) queue(message protocol.Message) bool {
 			return false
 		}
 		message.Room = o.state.Room
+	case "dungeon_enter":
+		if !o.roomReceived || (o.state.Room != "" && o.state.World != protocol.WorldLobby) {
+			return false
+		}
+		message.Room, message.World = o.state.Room, o.state.World
+	case "dungeon_next":
+		if !o.roomReceived || o.state.Room == "" || o.state.Dungeon == nil {
+			return false
+		}
+		message.Room, message.World = o.state.Room, o.state.World
 	}
 	select {
 	case o.commands <- message:
@@ -256,6 +285,7 @@ func (o *Online) disconnected(status string, retry bool) {
 	if !retry {
 		o.state.Room, o.state.Host, o.state.World = "", "", ""
 		o.state.MusicEpoch = 0
+		o.state.Dungeon = nil
 	}
 }
 
@@ -392,7 +422,7 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 		delete(o.state.Chat, message.ID)
 	case "invite":
 		if message.InviteID != "" {
-			message.Players, message.States = nil, nil
+			message.Players, message.States, message.Dungeon = nil, nil, nil
 			o.invites[message.InviteID] = message
 		}
 	case "invite_closed":
@@ -400,13 +430,17 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 	case "status", "error":
 		if message.Text != "" {
 			o.state.Status = message.Text
+			if message.Action == "error" {
+				o.state.CommandError = message.Text
+				o.state.CommandErrorVersion++
+			}
 		}
 	case "chat":
 		if o.roomReceived && message.Room == o.state.Room && message.World == o.state.World && message.ID != "" {
 			if o.state.Chat == nil {
 				o.state.Chat = make(map[string]protocol.Message)
 			}
-			message.Players, message.States = nil, nil
+			message.Players, message.States, message.Dungeon = nil, nil, nil
 			o.state.Chat[message.ID] = message
 		}
 	case "heartbeat":
@@ -419,6 +453,20 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 }
 
 func (o *Online) updateRoom(message protocol.Message, now time.Time) {
+	var floor *protocol.DungeonFloor
+	switch message.World {
+	case "", protocol.WorldLobby, protocol.WorldPractice:
+	default:
+		if message.Room == "" || message.Dungeon == nil || !message.Dungeon.Valid() ||
+			message.World != protocol.DungeonWorld(message.Dungeon.Level) {
+			o.state.Status = "The server sent an invalid dungeon map."
+			o.state.CommandError = o.state.Status
+			o.state.CommandErrorVersion++
+			return
+		}
+		level := *message.Dungeon
+		floor = &level
+	}
 	changed := o.state.Room != message.Room || o.state.World != message.World
 	if changed {
 		if o.roomKnown {
@@ -431,6 +479,7 @@ func (o *Online) updateRoom(message protocol.Message, now time.Time) {
 	o.roomKnown = true
 	o.roomReceived = true
 	o.state.Room, o.state.Host, o.state.World = message.Room, message.Host, message.World
+	o.state.Dungeon = floor
 	o.state.MusicEpoch = message.MusicEpoch
 	o.state.RoomMembers = message.Players
 

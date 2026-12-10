@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -284,6 +285,85 @@ func TestTwoOnlineClientsShareRoomOverLocalServer(t *testing.T) {
 	waitForOnlineState(t, first, func(state OnlineSnapshot) bool { return len(state.RoomMembers) == 1 })
 	second.Close()
 	waitForOnlineState(t, first, func(state OnlineSnapshot) bool { return len(state.Presence) == 1 })
+}
+
+func TestSoloOnlineClientLoadsAndAdvancesDungeon(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lobby, err := server.StartLobby(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lobby.Close()
+	address := OnlineAddress{Host: server.LobbyHost(), Port: lobby.Port, Password: lobby.Password}
+	session := StartOnline(ctx, address, "Ada")
+	defer session.Close()
+
+	player := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.RoomReady })
+	if player.Room != "" || !session.EnterDungeon() {
+		t.Fatal("could not enter the dungeon from a solo lobby")
+	}
+	first := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.Dungeon != nil })
+	if first.Dungeon.Level != 1 || first.Room == "" || first.Host != player.ID ||
+		first.World != protocol.DungeonWorld(1) || !first.Dungeon.Valid() {
+		t.Fatal("the initial dungeon snapshot did not include a valid floor and owned room")
+	}
+	if len(first.Dungeon.Enemies) == 0 {
+		t.Fatal("the initial dungeon snapshot did not include enemies")
+	}
+	firstEnemy := first.Dungeon.Enemies[0]
+	first.Dungeon.Tiles = ""
+	first.Dungeon.Enemies[0] = protocol.EnemySpawn{}
+	if floor := session.Snapshot().Dungeon; !floor.Valid() || len(floor.Enemies) == 0 || floor.Enemies[0] != firstEnemy {
+		t.Fatal("editing the snapshot changed the active floor")
+	}
+	if !session.Chat("Ready to descend") {
+		t.Fatal("could not queue chat before descending")
+	}
+	waitForOnlineState(t, session, func(state OnlineSnapshot) bool {
+		return state.Chat[state.ID].Text == "Ready to descend"
+	})
+
+	exitX := float32(first.Dungeon.Exit.Column*protocol.TileSize + protocol.TileSize/2)
+	exitY := float32(first.Dungeon.Exit.Row*protocol.TileSize + protocol.TileSize/2)
+	session.SendPosition(protocol.Message{Room: first.Room, World: first.World, X: exitX, Y: exitY})
+	waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.Self.AnimationStart != 0 })
+	if !session.NextDungeon() {
+		t.Fatal("could not request the next floor")
+	}
+	second := waitForOnlineState(t, session, func(state OnlineSnapshot) bool {
+		return state.Dungeon != nil && state.Dungeon.Level == 2
+	})
+	if second.Room != first.Room || second.World != protocol.DungeonWorld(2) ||
+		len(second.Chat) != 0 || second.Self.ID != "" {
+		t.Fatal("the new floor changed the owned room or kept data from the previous floor")
+	}
+	if len(second.Dungeon.Enemies) == 0 {
+		t.Fatal("the new floor did not include enemies")
+	}
+
+	session.mu.Lock()
+	conn := session.connection
+	session.mu.Unlock()
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	offline := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return !state.Online })
+	if !reflect.DeepEqual(offline.Dungeon, second.Dungeon) || session.NextDungeon() {
+		t.Fatal("the disconnected client lost the floor or accepted a portal command")
+	}
+	resumed := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.RoomReady })
+	if resumed.ID != player.ID || resumed.Room != second.Room || !reflect.DeepEqual(resumed.Dungeon, second.Dungeon) {
+		t.Fatal("the resumed session did not restore the same dungeon floor")
+	}
+
+	if !session.Leave() {
+		t.Fatal("could not leave the dungeon room")
+	}
+	left := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.Room == "" })
+	if left.Dungeon != nil {
+		t.Fatal("the dungeon remained in the snapshot after leaving the room")
+	}
 }
 
 func waitForOnlineState(t *testing.T, session *Online, ready func(OnlineSnapshot) bool) OnlineSnapshot {

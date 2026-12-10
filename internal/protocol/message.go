@@ -3,6 +3,7 @@ package protocol
 const (
 	WorldLobby    = "lobby"
 	WorldPractice = "practice"
+	WorldDungeon  = "dungeon"
 )
 
 type Message struct {
@@ -26,6 +27,7 @@ type Message struct {
 	Text           string        `json:"text,omitempty"`
 	Players        []Presence    `json:"players,omitempty"`
 	States         []PlayerState `json:"states,omitempty"`
+	Dungeon        *DungeonFloor `json:"dungeon,omitempty"`
 	Seq            uint64        `json:"seq,omitempty"`
 	ClientTime     int64         `json:"client_time,omitempty"`
 	ServerTime     int64         `json:"server_time,omitempty"`

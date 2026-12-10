@@ -16,6 +16,7 @@ import (
 	"game/internal/types"
 	"game/internal/ui"
 	"game/internal/worldmap"
+	"game/server"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -23,33 +24,35 @@ import (
 const (
 	screenWidth  = 1620
 	screenHeight = 860
-	tileSize     = 16
+	tileSize     = protocol.TileSize
 	frameSize    = 48
 	playerSpeed  = 180
 )
 
 type game struct {
-	world         worldmap.Map
-	lobbyWorld    worldmap.Map
-	practiceWorld worldmap.Map
-	zone          string
-	assets        *assetsmanager.AssetsManager
-	grass         rl.Texture2D
-	chest         rl.Texture2D
-	lobbyTerrain  rl.Texture2D
-	portal        rl.Texture2D
-	portalEffect  rl.Texture2D
-	mailbox       rl.Texture2D
-	inviteDoor    rl.Texture2D
-	playerTexture rl.Texture2D
-	heart         rl.Texture2D
-	book          rl.Texture2D
-	tools         rl.Texture2D
-	music         rl.Music
-	musicPaused   bool
-	musicEpoch    int64
-	musicCheck    time.Time
-	chatFont      rl.Font
+	world           worldmap.Map
+	lobbyWorld      worldmap.Map
+	practiceWorld   worldmap.Map
+	zone            string
+	assets          *assetsmanager.AssetsManager
+	grass           rl.Texture2D
+	chest           rl.Texture2D
+	lobbyTerrain    rl.Texture2D
+	portal          rl.Texture2D
+	portalEffect    rl.Texture2D
+	mailbox         rl.Texture2D
+	inviteDoor      rl.Texture2D
+	playerTexture   rl.Texture2D
+	slimeTexture    rl.Texture2D
+	skeletonTexture rl.Texture2D
+	heart           rl.Texture2D
+	book            rl.Texture2D
+	tools           rl.Texture2D
+	music           rl.Music
+	musicPaused     bool
+	musicEpoch      int64
+	musicCheck      time.Time
+	chatFont        rl.Font
 
 	playerSrc, playerDest rl.Rectangle
 	moving, wasMoving     bool
@@ -60,17 +63,21 @@ type game struct {
 	animationDirection    int
 	camera                rl.Camera2D
 
-	inventoryOpen bool
-	inventory     ui.Inventory
-	pause         ui.PauseMenu
-	bindings      controls.Bindings
-	quit          bool
-	buttons       types.ButtonList
-	stats         types.PlayerObj
-	settings      types.Settings
-	lobbyMenu     ui.LobbyMenu
-	notices       []ui.LobbyNotice
-	lobbyStatus   string
+	inventoryOpen         bool
+	inventory             ui.Inventory
+	pause                 ui.PauseMenu
+	bindings              controls.Bindings
+	quit                  bool
+	buttons               types.ButtonList
+	stats                 types.PlayerObj
+	settings              types.Settings
+	lobbyMenu             ui.LobbyMenu
+	notices               []ui.LobbyNotice
+	lobbyStatus           string
+	dungeonFloor          *protocol.DungeonFloor
+	localLobby            *server.Lobby
+	dungeonEntryUntil     time.Time
+	waitingToEnterDungeon bool
 
 	online       *gameclient.Online
 	onlineState  gameclient.OnlineSnapshot
@@ -184,6 +191,8 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 	background := rl.NewColor(147, 211, 196, 255)
 	if g.zone == protocol.WorldLobby {
 		background = rl.NewColor(24, 55, 74, 255)
+	} else if g.dungeonFloor != nil {
+		background = rl.NewColor(20, 19, 27, 255)
 	}
 	rl.ClearBackground(background)
 	rl.BeginMode2D(g.camera)
@@ -202,6 +211,7 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 	} else {
 		g.drawStationLabels()
 		g.drawChat(remotePlayers)
+		g.drawDungeonLevel()
 	}
 	g.handleButtons()
 	g.drawOnlineNotice()

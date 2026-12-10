@@ -32,6 +32,12 @@ func (g *game) disconnect() {
 		g.online.Close()
 		g.online = nil
 	}
+	if g.localLobby != nil {
+		g.localLobby.Close()
+		g.localLobby = nil
+	}
+	g.waitingToEnterDungeon = false
+	g.dungeonEntryUntil = time.Time{}
 	g.onlineState = gameclient.OnlineSnapshot{}
 	g.lastPosition = protocol.PlayerState{}
 	g.chatOpen, g.chatDraft = false, nil
@@ -56,10 +62,18 @@ func (g *game) pollOnline() {
 	switch {
 	case state.Room == "" && previous.Room != "":
 		g.enterWorld(protocol.WorldLobby)
+	case state.Room != "" && state.Dungeon != nil:
+		if state.World != g.zone || roomChanged || g.dungeonFloor == nil || state.Dungeon.Seed != g.dungeonFloor.Seed {
+			g.enterDungeon(state.World, state.Dungeon)
+		}
 	case state.Room != "" && (state.World == protocol.WorldLobby || state.World == protocol.WorldPractice):
 		if state.World != g.zone || (roomChanged && state.Host != state.ID) {
 			g.enterWorld(state.World)
 		}
+	}
+	g.updateDungeonEntry(previous)
+	if g.dungeonFloor != nil && state.CommandErrorVersion != previous.CommandErrorVersion && state.CommandError != "" {
+		g.notify(state.CommandError)
 	}
 
 	players := make([]ui.OnlinePlayer, 0, len(state.Presence))

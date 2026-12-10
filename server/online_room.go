@@ -20,6 +20,7 @@ type onlineRoom struct {
 	members    map[string]*onlinePlayer
 	musicEpoch int64
 	chat       []protocol.Message
+	dungeon    *protocol.DungeonFloor
 }
 
 func (h *onlineHub) createRoom(host *onlinePlayer, now time.Time) *onlineRoom {
@@ -94,7 +95,15 @@ func (h *onlineHub) setRoomWorld(player *onlinePlayer, world string) {
 	if world == room.world || (world != protocol.WorldLobby && world != protocol.WorldPractice) {
 		return
 	}
+	if room.dungeon != nil && world != protocol.WorldLobby {
+		return
+	}
+	h.switchRoomWorld(room, world, nil)
+}
+
+func (h *onlineHub) switchRoomWorld(room *onlineRoom, world string, floor *protocol.DungeonFloor) {
 	room.world = world
+	room.dungeon = floor
 	room.musicEpoch = max(time.Now().UnixMilli(), room.musicEpoch+1)
 	for _, member := range room.members {
 		member.position = protocol.PlayerState{}
@@ -111,6 +120,7 @@ func (h *onlineHub) roomMessage(room *onlineRoom, now time.Time) protocol.Messag
 	message.Room = room.id
 	message.Host = room.host.id
 	message.World = room.world
+	message.Dungeon = room.dungeon
 	message.MusicEpoch = room.musicEpoch
 	message.Players = make([]protocol.Presence, 0, len(room.members))
 	message.States = make([]protocol.PlayerState, 0, len(room.members))
@@ -144,6 +154,9 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 		return
 	}
 	if message.ControlSum != protocol.PositionChecksum(message.X, message.Y) {
+		return
+	}
+	if room.dungeon != nil && !dungeonPositionWalkable(room.dungeon, message.X, message.Y) {
 		return
 	}
 	now := time.Now()

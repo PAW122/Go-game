@@ -13,6 +13,8 @@ import (
 func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
 	if g.zone == protocol.WorldLobby {
 		g.drawOcean()
+	} else if g.dungeonFloor != nil {
+		g.drawDungeonTerrain()
 	}
 	for _, layer := range g.world.Layers {
 		for i, tile := range layer {
@@ -40,6 +42,9 @@ func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
 	}
 
 	g.drawStations()
+	if g.dungeonFloor != nil {
+		g.drawDungeonEnemies()
+	}
 	origin := rl.NewVector2(g.playerDest.Width/2, g.playerDest.Height/2)
 	rl.DrawTexturePro(g.playerTexture, g.playerSrc, g.playerDest, origin, 0, rl.White)
 	if g.zone == protocol.WorldPractice {
@@ -92,7 +97,7 @@ func (g *game) drawStations() {
 		width, height := float32(texture.Width), float32(texture.Height)
 		x, y := point.X-width/2, point.Y-height+6
 		rl.DrawTextureRec(texture, rl.NewRectangle(0, 0, width, height), rl.NewVector2(x, y), rl.White)
-		if object.page == ui.LobbyStart || g.zone == protocol.WorldPractice {
+		if object.page == ui.LobbyStart || g.zone == protocol.WorldPractice || g.dungeonFloor != nil {
 			frame := float32(int(rl.GetTime()*9)%4) * 16
 			source := rl.NewRectangle(256+frame, 144, 16, 16)
 			rl.DrawTexturePro(g.portalEffect, source, rl.NewRectangle(point.X-14, y+18, 28, 28), rl.Vector2{}, 0, rl.White)

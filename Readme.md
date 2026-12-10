@@ -19,11 +19,15 @@ Flaga `-no-music` wyłącza muzykę na czas danego uruchomienia. Działa równie
 
 Gracz zaczyna na wyspie, od strony południowego pomostu. Podejdź do obiektu i naciśnij `E`.
 
-- **Start Game** na północy prowadzi na mapę treningową. Portal **Return to Lobby** pozwala wrócić na wyspę. We wspólnym lobby host przenosi całą sesję.
+- **Start Game** na północy otwiera loch. Po wybraniu **Start run** serwer zakłada sesję dla samotnego gracza albo przenosi do lochu wspólne lobby. Gdy gracz jest offline, gra uruchamia prywatny serwer lokalny.
 - **Mailbox** po lewej otwiera listy od twórców. Treść listów zmienisz w `assets/lobby/notices.json`.
 - **Invite to Lobby** po prawej otwiera listę graczy online. Wybierz gracza i kliknij **Invite**. Drugi gracz otwiera `Q` → globus i akceptuje zaproszenie. Od tego momentu obaj widzą się na wspólnej wyspie, a `/` otwiera czat. `Enter` wysyła wiadomość jako chmurkę nad postacią.
 
 Źródło animacji portalu i paczki do rozbudowy wyspy znajdują się w [notatce o assetach lobby](_docs/lobby_assets.md).
+
+## Loch
+
+Serwer losuje seed i generuje każde piętro z połączonych pomieszczeń i korytarzy. Rozmieszcza też slimy i szkielety w wybranych pokojach. Większe pokoje mieszczą więcej przeciwników, a wejście, wyjście i korytarze są wolne. Wszyscy gracze w sesji dostają tę samą mapę i pozycje przeciwników. Przy portalu **Next floor** naciśnij `E`, aby przejść na kolejne piętro. We wspólnej sesji portal otwiera host. Aby wrócić na wyspę, wybierz **Leave lobby** w zakładce Multiplayer.
 
 ## Multiplayer
 
@@ -43,7 +47,7 @@ Do testów na dwóch komputerach ustaw `Bind` w `config/server.json` na prywatny
 go run . -ip 192.168.1.20 -port 3000 -password password -name Bob
 ```
 
-`MaxPlayers` określa łączną pojemność serwera. Osobne sesje powstają po przyjęciu zaproszeń. Serwer synchronizuje przejścia między mapami, pozycje, fazę animacji i zegar muzyki. Po przerwaniu połączenia klient ponawia próbę, a serwer zachowuje miejsce gracza przez około 50 sekund. Czat, ruch i zmiany map są widoczne w ramach danej sesji.
+`MaxPlayers` określa łączną pojemność serwera. Osobne sesje powstają po przyjęciu zaproszeń lub rozpoczęciu lochu w pojedynkę. Serwer synchronizuje przejścia między mapami, pozycje, fazę animacji i zegar muzyki. Po przerwaniu połączenia klient ponawia próbę, a serwer zachowuje miejsce gracza przez około 50 sekund. Czat, ruch i zmiany map są widoczne w ramach danej sesji.
 
 Opcja `-config ścieżka/do/pliku.json` wskazuje alternatywną konfigurację serwera. Jeśli domyślnego pliku brakuje, serwer sprawdza wcześniejszy `game_config.json`. Jeśli serwer ma puste hasło, podaj klientowi `-password=""`. Do testów sieciowych używaj zaufanego LAN, gdzie połączenie biegnie przez lokalny WebSocket.
 
