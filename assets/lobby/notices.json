@@ -1,0 +1,10 @@
+[
+  {
+    "title": "Welcome to the island",
+    "body": "This island is your starting lobby. Follow the main path north to the Start Game portal or stop here to read updates from the team.\n\nPress E next to a station to use it."
+  },
+  {
+    "title": "Invite a friend",
+    "body": "You and your friend connect to the same local game server. At the double doors, select your friend from the online list and choose Invite. They can open the globe tab under Q and accept your invite. In a shared lobby, press / to chat."
+  }
+]

@@ -5,55 +5,42 @@ import (
 	"fmt"
 	"os"
 
-	"game/mapeditor"
+	"game/internal/client"
+	"game/internal/gameclient"
+	"game/internal/mapeditor"
 	"game/server"
 )
 
 func main() {
-	helpFlag := flag.Bool("help", false, "Hepl message")
-	editorFlag := flag.Bool("editor", false, "Map Editor")
-	serverFlag := flag.Bool("server", false, "Start game server")
-	joinFlag := flag.Bool("join", false, "Join a game server")
-	ip := flag.String("ip", "", "Server IP address")
-	port := flag.Int("port", 0, "Server port")
-	password := flag.String("password", "", "Server password")
-
+	editorMode := flag.Bool("editor", false, "open the map editor")
+	serverMode := flag.Bool("server", false, "start the multiplayer server")
+	flag.Bool("join", false, "connect on startup (also the default)")
+	host := flag.String("ip", "127.0.0.1", "local server IP address or hostname")
+	port := flag.Int("port", 3000, "server port")
+	password := flag.String("password", "password", "server password")
+	name := flag.String("name", "", "multiplayer display name")
+	config := flag.String("config", "", "server configuration file")
+	noMusic := flag.Bool("no-music", false, "start the game without music")
 	flag.Parse()
 
-	if *helpFlag {
-		fmt.Println("Help Message:")
-		fmt.Println("-help -> show help message")
-		fmt.Println("-editor -> open map editor")
-		fmt.Println("Hot multiplayer game:")
-		fmt.Println("-server")
-		fmt.Println("Join multiplayer game:")
-		fmt.Println("game.exe -join -ip 127.0.0.1 -port 3000 -password password")
-		os.Exit(0)
+	address := gameclient.OnlineAddress{Host: *host, Port: *port, Password: *password}
+	if err := run(*editorMode, *serverMode, address, *name, *config, *noMusic); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+}
 
-	if *joinFlag {
-		if *ip == "" || *port == 0 {
-			fmt.Println("Error: -ip and -port must be specified for joining a server.")
-			flag.Usage()
-			os.Exit(1)
-		}
-		// Add logic to connect to the server
-		fmt.Printf("Joining server at %s:%d with password %s...\n", *ip, *port, *password)
-		go JoinServer(*ip, *port, *password)
-		StartGame()
-		return
-	}
-
-	if *editorFlag {
+func run(editorMode, serverMode bool, address gameclient.OnlineAddress, name, config string, noMusic bool) error {
+	switch {
+	case editorMode:
 		mapeditor.StartMapEditor()
-		return
+		return nil
+	case serverMode:
+		return server.StartServer(config)
+	default:
+		if address.Host == "" || address.Port < 1 || address.Port > 65535 {
+			return fmt.Errorf("provide a local server address and a port between 1 and 65535")
+		}
+		return client.Run(address, name, noMusic)
 	}
-
-	if *serverFlag {
-		server.StartServer()
-		return
-	}
-
-	fmt.Print("Starting game...\n")
-	StartGame()
 }

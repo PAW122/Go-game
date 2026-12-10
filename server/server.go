@@ -1,79 +1,115 @@
 package server
 
 import (
-	"encoding/json"
+	"context"
+	"crypto/subtle"
 	"fmt"
-	"game/types"
+	"log"
+	"net"
 	"net/http"
-	"os"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
 
-var (
-	clients         = make(map[*websocket.Conn]string)
-	clientsMutex    sync.Mutex
-	clientIDCounter int
-	playerStates    = make(map[string]types.PlayerState) // Mapa przechowująca stan każdego gracza
-	upgrader        = websocket.Upgrader{}
-)
+type gameServer struct {
+	config   serverConfig
+	upgrader websocket.Upgrader
+	mu       sync.Mutex
+	nextID   uint64
+	players  map[*playerSession]struct{}
+	online   *onlineHub
+}
 
-func StartServer() {
-	config, config_err := GetConfig()
-	if config_err != nil {
-		fmt.Print("Config error")
-		os.Exit(1)
-	}
-
-	http.HandleFunc("/ws", handleConnections)
-
-	serverAddress := fmt.Sprintf(":%d", config.Port)
-	fmt.Printf("WebSocket server started on %s\n", serverAddress)
-	err := http.ListenAndServe(serverAddress, nil)
+// StartServer loads the configuration and serves multiplayer WebSocket connections.
+func StartServer(configPath string) error {
+	config, err := loadConfig(configPath)
 	if err != nil {
-		fmt.Printf("Failed to start WebSocket server: %v\n", err)
+		return err
+	}
+	address := net.JoinHostPort(config.Bind, strconv.Itoa(config.Port))
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", address, err)
+	}
+	log.Printf("WebSocket server listening on %s", listener.Addr())
+	httpServer := http.Server{
+		Handler:           newGameServer(config).routes(),
+		ReadHeaderTimeout: writeTimeout,
+	}
+	return httpServer.Serve(listener)
+}
+
+func newGameServer(config serverConfig) *gameServer {
+	return &gameServer{
+		config:   config,
+		upgrader: websocket.Upgrader{HandshakeTimeout: writeTimeout},
+		players:  make(map[*playerSession]struct{}),
+		online:   newOnlineHub(config.MaxPlayers),
 	}
 }
 
-func GetConfig() (*types.ServerConfig, error) {
-	const configFileName = "game_config.json"
+func (s *gameServer) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", s.handleConnection)
+	mux.HandleFunc("/online", s.handleOnlineConnection)
+	return mux
+}
 
-	if _, err := os.Stat(configFileName); os.IsNotExist(err) {
-		// default config
-		config := types.ServerConfig{
-			Port:       3000,
-			Password:   "password",
-			MaxPlayers: 10,
+func (s *gameServer) authorize(w http.ResponseWriter, r *http.Request) bool {
+	if s.config.Password != "" {
+		_, password, ok := r.BasicAuth()
+		if !ok || subtle.ConstantTimeCompare([]byte(password), []byte(s.config.Password)) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Game server"`)
+			http.Error(w, "Invalid server password", http.StatusUnauthorized)
+			return false
 		}
+	}
+	return true
+}
 
-		configData, err := json.MarshalIndent(config, "", "  ")
+func (s *gameServer) handleConnection(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(w, r) {
+		return
+	}
+
+	player := s.reservePlayer()
+	if player == nil {
+		http.Error(w, "Server is full", http.StatusServiceUnavailable)
+		return
+	}
+	defer s.removePlayer(player)
+
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(r.Context(), func() { _ = conn.Close() })
+	defer stop()
+
+	conn.SetReadLimit(maxMessageSize)
+	if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+		return
+	}
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(readTimeout))
+	})
+
+	initial := s.activatePlayer(player)
+	go player.writeMessages(conn, initial)
+	for {
+		messageType, payload, err := conn.ReadMessage()
 		if err != nil {
-			fmt.Printf("Błąd podczas serializacji konfiguracji: %v\n", err)
-			return nil, fmt.Errorf("Błąd podczas serializacji konfiguracji")
+			return
 		}
-
-		// Tworzenie pliku i zapisanie do niego konfiguracji
-		err = os.WriteFile(configFileName, configData, 0644)
-		if err != nil {
-			fmt.Printf("Błąd podczas tworzenia pliku config.json: %v\n", err)
-			return nil, fmt.Errorf("Błąd podczas tworzenia pliku config.json")
+		if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+			return
 		}
-
-		return &config, nil
-	} else {
-		data, err := os.ReadFile(configFileName)
-		if err != nil {
-			return nil, fmt.Errorf("Błąd podczas odczytu pliku config.json: %v\n", err)
+		if messageType == websocket.TextMessage {
+			s.handleMessage(player, payload)
 		}
-
-		// Deserializacja danych JSON do struktury Config
-		var config types.ServerConfig
-		err = json.Unmarshal(data, &config)
-		if err != nil {
-			return nil, fmt.Errorf("Błąd podczas deserializacji danych z config.json: %v\n", err)
-		}
-
-		return &config, nil
 	}
 }
