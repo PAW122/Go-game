@@ -47,11 +47,11 @@ func (h *onlineHub) advanceDungeon(player *onlinePlayer, roomID, world string) {
 	if room == nil || room.dungeon == nil || roomID != room.id || world != room.world {
 		return
 	}
-	if room.host != player {
+	if room.host != player && room.host.combat.vitals.HP > 0 {
 		player.showError("Only the host can open the next floor")
 		return
 	}
-	if player.combat.vitals.HP == 0 {
+	if player.combat.vitals.HP == 0 || !room.dungeonPausedAt.IsZero() {
 		return
 	}
 	if !atDungeonExit(player.position, room.dungeon.Exit) {
@@ -85,7 +85,7 @@ func generateDungeonFloor(player *onlinePlayer, level int) *protocol.DungeonFloo
 }
 
 func dungeonPositionWalkable(floor *protocol.DungeonFloor, x, y float32) bool {
-	if !(x >= 0 && y >= 0 && x < float32(floor.Width*protocol.TileSize) && y < float32(floor.Height*protocol.TileSize)) {
+	if !floor.ContainsPosition(x, y) {
 		return false
 	}
 	column, row := int(x/protocol.TileSize), int(y/protocol.TileSize)

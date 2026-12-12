@@ -72,7 +72,7 @@ func (g *game) pollOnline() {
 		}
 	}
 	correction := state.DungeonCorrection
-	if g.dungeonFloor != nil && correction.Seq != 0 && correction.Seq != previous.DungeonCorrection.Seq &&
+	if g.dungeonFloor != nil && !g.dungeonPlayerDown() && correction.Seq != 0 && correction.Seq != previous.DungeonCorrection.Seq &&
 		correction.World == g.zone {
 		g.playerDest.X, g.playerDest.Y = correction.X, correction.Y
 		g.lastPosition = protocol.PlayerState{}
@@ -87,7 +87,7 @@ func (g *game) pollOnline() {
 	if !roomChanged && state.World == previous.World && state.Combat != nil && previous.Combat != nil {
 		current, before := state.Combat.Vitals, previous.Combat.Vitals
 		if current.HP < before.HP || current.Armor < before.Armor {
-			g.playerHurtUntil = time.Now().Add(180 * time.Millisecond)
+			g.playerHurtUntil = time.UnixMilli(g.dungeonClock()).Add(180 * time.Millisecond)
 		}
 	}
 	if g.dungeonFloor != nil && state.CommandErrorVersion != previous.CommandErrorVersion && state.CommandError != "" {

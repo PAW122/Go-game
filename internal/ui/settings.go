@@ -104,7 +104,8 @@ func (menu *PauseMenu) drawInterface(page rl.Rectangle, settings *types.Settings
 	drawPauseHeading("UI", page)
 	drawInterfaceToggle(pauseRow(page, 92), "Show FPS", &settings.ShowFPS, buttons)
 	drawInterfaceToggle(pauseRow(page, 148), "Show enemy paths", &settings.ShowEnemyPaths, buttons)
-	drawPauseButton(pauseRow(page, 230), "Back", false, buttons, menu.Escape)
+	drawInterfaceToggle(pauseRow(page, 204), "Show enemy levels", &settings.ShowEnemyLevels, buttons)
+	drawPauseButton(pauseRow(page, 278), "Back", false, buttons, menu.Escape)
 }
 
 func drawInterfaceToggle(row rl.Rectangle, label string, enabled *bool, buttons *types.ButtonList) {

@@ -13,7 +13,7 @@ func (g *game) drawDungeonSpellGround() {
 	if combat == nil || len(combat.Spells) == 0 {
 		return
 	}
-	now := g.networkClock()
+	now := g.dungeonClock()
 	for _, spell := range combat.Spells {
 		center := rl.NewVector2(spell.X, spell.Y)
 		switch spell.Kind {
@@ -56,7 +56,7 @@ func (g *game) drawDungeonMeteors() {
 	if combat == nil || len(combat.Spells) == 0 {
 		return
 	}
-	now := g.networkClock()
+	now := g.dungeonClock()
 	for _, spell := range combat.Spells {
 		if spell.Kind != protocol.SpellMeteor {
 			continue

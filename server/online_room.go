@@ -15,14 +15,16 @@ const (
 )
 
 type onlineRoom struct {
-	id, world          string
-	host               *onlinePlayer
-	members            map[string]*onlinePlayer
-	musicEpoch         int64
-	chat               []protocol.Message
-	dungeon            *protocol.DungeonFloor
-	combat             *dungeonCombat
-	projectileSequence uint64
+	id, world            string
+	host                 *onlinePlayer
+	members              map[string]*onlinePlayer
+	musicEpoch           int64
+	chat                 []protocol.Message
+	dungeon              *protocol.DungeonFloor
+	combat               *dungeonCombat
+	projectileSequence   uint64
+	dungeonPausedAt      time.Time
+	dungeonPauseDuration time.Duration
 }
 
 func (h *onlineHub) createRoom(host *onlinePlayer, now time.Time) *onlineRoom {
@@ -100,7 +102,7 @@ func (h *onlineHub) setRoomWorld(player *onlinePlayer, world string) {
 	if world == room.world || (world != protocol.WorldLobby && world != protocol.WorldPractice) {
 		return
 	}
-	if room.dungeon != nil && world != protocol.WorldLobby {
+	if room.dungeon != nil && (world != protocol.WorldLobby || player.combat.vitals.HP == 0 || !room.dungeonPausedAt.IsZero()) {
 		return
 	}
 	h.switchRoomWorld(room, world, nil)
@@ -129,6 +131,9 @@ func (h *onlineHub) roomMessage(room *onlineRoom, now time.Time) protocol.Messag
 	message.Host = room.host.id
 	message.World = room.world
 	message.Dungeon = room.dungeon
+	if room.dungeon != nil {
+		message.DungeonClock = room.dungeonClock()
+	}
 	message.MusicEpoch = room.musicEpoch
 	message.Players = make([]protocol.Presence, 0, len(room.members))
 	message.States = make([]protocol.PlayerState, 0, len(room.members))
@@ -154,7 +159,9 @@ func (h *onlineHub) sendRoomSnapshot(room *onlineRoom, attaching *onlinePlayer, 
 	message := h.roomMessage(room, now)
 	var combat protocol.DungeonCombat
 	if room.combat != nil {
-		room.refreshDungeonDoors()
+		if room.dungeonPausedAt.IsZero() {
+			room.refreshDungeonDoors()
+		}
 		combat = room.combat.snapshot()
 	}
 	for _, member := range room.members {
@@ -189,8 +196,12 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 		return
 	}
 	now := time.Now()
-	if room.dungeon != nil {
-		if player.combat.vitals.HP == 0 || !dungeonPositionWalkable(room.dungeon, message.X, message.Y) {
+	ghost := room.dungeon != nil && player.combat.vitals.HP == 0
+	if room.dungeon != nil && (!room.dungeonPausedAt.IsZero() || !room.dungeon.ContainsPosition(message.X, message.Y)) {
+		return
+	}
+	if room.dungeon != nil && !ghost {
+		if !dungeonPositionWalkable(room.dungeon, message.X, message.Y) {
 			return
 		}
 		tile := dungeonPlayerTile(message.X, message.Y)
@@ -237,10 +248,11 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 		Seq:            player.sequence,
 		ServerTime:     milliseconds,
 		Moving:         message.Moving,
+		Ghost:          ghost,
 		AnimationStart: animationStart,
 	}
 	h.broadcastRoomPosition(player)
-	if room.refreshDungeonDoors() {
+	if !ghost && room.refreshDungeonDoors() {
 		h.broadcastDungeonCombat(room, now)
 	}
 }
@@ -261,6 +273,7 @@ func (h *onlineHub) broadcastRoomPosition(player *onlinePlayer) {
 		Seq:            position.Seq,
 		ServerTime:     position.ServerTime,
 		Moving:         position.Moving,
+		Ghost:          position.Ghost,
 		AnimationStart: position.AnimationStart,
 	}, player)
 }

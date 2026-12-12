@@ -156,6 +156,8 @@ func (r *onlineRoom) moveDungeonEnemy(enemy *dungeonEnemy, kind string, targets 
 	if stopDistance > 0 {
 		stopDistance = max(0, stopDistance-(math.Hypot(destination.x-enemy.position.x, destination.y-enemy.position.y)-distance))
 	}
+	depth := min(max(1, r.dungeon.Level)-1, 10)
+	speed *= 1 + 0.03*float64(depth)
 	travel := min(speed*elapsed.Seconds(), distance-stopDistance)
 	if travel <= 0 {
 		enemy.pathLen = 0

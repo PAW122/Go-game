@@ -3,6 +3,7 @@ package client
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"game/internal/protocol"
 
@@ -31,6 +32,10 @@ func (g *game) nearbyDungeonFeature() (protocol.DungeonFeature, bool) {
 }
 
 func (g *game) interactDungeonFeature() bool {
+	if drop, found := g.nearbyDungeonItem(); found && g.online != nil {
+		g.online.PickupDungeonItem(drop.ID, g.hotbarSlot)
+		return true
+	}
 	feature, found := g.nearbyDungeonFeature()
 	if !found || g.online == nil || !g.onlineState.RoomReady {
 		return false
@@ -44,16 +49,29 @@ func (g *game) interactDungeonFeature() bool {
 }
 
 func (g *game) drawDungeonFeaturePrompt() {
+	if g.dungeonShopOpen {
+		return
+	}
+	if drop, found := g.nearbyDungeonItem(); found {
+		g.drawDungeonItemPrompt(drop)
+		return
+	}
 	feature, found := g.nearbyDungeonFeature()
-	if !found || g.dungeonShopOpen {
+	if !found {
 		return
 	}
 	label := "[E] Open chest"
-	if feature.Kind == protocol.FeatureShop {
-		label = "[E] Shop"
-	}
 	center := tileCenter(feature.Tile.Column, feature.Tile.Row)
-	center.Y -= 28
+	if feature.Kind == protocol.FeatureShop {
+		label = "[E] Trade with merchant"
+		center.Y -= 79
+	} else {
+		center.Y -= 28
+	}
+	g.drawDungeonInteractionPrompt(center, label)
+}
+
+func (g *game) drawDungeonInteractionPrompt(center rl.Vector2, label string) {
 	screen := rl.GetWorldToScreen2D(center, g.camera)
 	const size = 16
 	width := rl.MeasureText(label, size) + 18
@@ -64,8 +82,7 @@ func (g *game) drawDungeonFeaturePrompt() {
 
 func (g *game) handleDungeonShop() {
 	feature, found := g.nearbyDungeonFeature()
-	if !found || feature.Kind != protocol.FeatureShop || !g.onlineState.RoomReady ||
-		rl.IsKeyPressed(rl.KeyEscape) || rl.IsKeyPressed(rl.KeyE) {
+	if !found || feature.Kind != protocol.FeatureShop || !g.onlineState.RoomReady || rl.IsKeyPressed(rl.KeyE) {
 		g.dungeonShopOpen = false
 		return
 	}
@@ -88,8 +105,8 @@ func (g *game) canBuyDungeonShopItem(item protocol.ItemKind) bool {
 	if combat == nil || price == 0 || combat.Coins < price {
 		return false
 	}
-	slot := protocol.ShopLoadoutSlot(item)
-	return slot < 0 || combat.ActiveLoadout()[slot] != item
+	loadout := combat.ActiveLoadout()
+	return protocol.ShopLoadoutSlot(item) < 0 || !slices.Contains(loadout[:], item)
 }
 
 func dungeonShopPanel() rl.Rectangle {
@@ -116,6 +133,8 @@ func (g *game) drawDungeonShop() {
 	}
 	balance := fmt.Sprintf("%d coins", combat.Coins)
 	rl.DrawText(balance, x+width-16-rl.MeasureText(balance, 16), y+17, 16, bright)
+	loadout := combat.ActiveLoadout()
+	hasPotionSlot := slices.Contains(loadout[:], protocol.ItemHealingPotion)
 	for i, item := range dungeonShopItems {
 		row := dungeonShopRow(i)
 		ink := rl.NewColor(168, 160, 173, 255)
@@ -139,38 +158,35 @@ func (g *game) drawDungeonShop() {
 		rl.DrawText(name, left+61, top+7, 17, ink)
 		price := fmt.Sprintf("%d coins", protocol.DungeonShopPrice(item))
 		if slot := protocol.ShopLoadoutSlot(item); slot >= 0 {
-			rl.DrawText(fmt.Sprintf("Replaces slot %d", slot+1), left+61, top+26, 12, ink)
-			if combat.ActiveLoadout()[slot] == item {
+			if slices.Contains(loadout[:], item) {
 				price = "Equipped"
+			} else {
+				label := fmt.Sprintf("Equip in slot %d", slot+1)
+				if replaced := loadout[slot]; replaced != "" && (replaced != protocol.ItemHealingPotion || combat.Vitals.Potions > 0) {
+					_, name := combatItemArt(replaced)
+					label = fmt.Sprintf("Slot %d / Drop %s", slot+1, name)
+				}
+				rl.DrawText(label, left+61, top+26, 12, ink)
 			}
+		} else if !hasPotionSlot {
+			rl.DrawText("Drops by the stall", left+61, top+26, 12, ink)
 		}
 		rl.DrawText(price, left+int32(row.Width)-9-rl.MeasureText(price, 15), top+14, 15, ink)
 	}
-	rl.DrawText("E / Esc to close", x+16, y+208, 15, bright)
+	rl.DrawText("E to close    Esc for menu", x+16, y+208, 15, bright)
 }
 
 func (g *game) drawDungeonFeatures() {
 	for _, feature := range g.dungeonFloor.Features {
 		center := tileCenter(feature.Tile.Column, feature.Tile.Row)
 		if feature.Kind == protocol.FeatureShop {
-			drawDungeonMerchant(center)
+			g.drawDungeonShopStall(center)
 		} else if g.onlineState.Combat == nil || !g.onlineState.Combat.ChestOpened {
 			drawDungeonTreasure(center, false)
+		} else if !g.onlineState.Combat.ChestMimic {
+			drawOpenDungeonChest(center)
 		}
 	}
-}
-
-func drawDungeonMerchant(center rl.Vector2) {
-	x, y := int32(center.X), int32(center.Y)
-	rl.DrawEllipse(x, y+5, 17, 6, rl.NewColor(22, 16, 25, 115))
-	rl.DrawRectangle(x-14, y-18, 28, 21, rl.NewColor(54, 41, 47, 255))
-	rl.DrawRectangle(x-12, y-15, 24, 16, rl.NewColor(111, 71, 54, 255))
-	rl.DrawRectangle(x-6, y-15, 12, 14, rl.NewColor(67, 109, 96, 255))
-	rl.DrawRectangle(x-5, y-21, 10, 9, rl.NewColor(232, 173, 119, 255))
-	rl.DrawRectangle(x-10, y-23, 20, 4, rl.NewColor(105, 179, 152, 255))
-	rl.DrawRectangle(x-14, y-5, 28, 8, rl.NewColor(104, 57, 48, 255))
-	rl.DrawRectangle(x-14, y-7, 28, 4, rl.NewColor(216, 168, 102, 255))
-	drawDungeonCoin(rl.NewVector2(center.X+8, center.Y-7))
 }
 
 func drawDungeonTreasure(center rl.Vector2, mimic bool) {

@@ -152,3 +152,17 @@ func TestDungeonCoinMagnetCannotCrossObstacles(t *testing.T) {
 		})
 	}
 }
+
+func TestDungeonCoinMagnetReachesAcrossFourTiles(t *testing.T) {
+	room, player, _ := projectileTestRoom(nil)
+	room.combat.coins = []protocol.DungeonCoin{{ID: 1, X: player.position.X + 63, Y: player.position.Y, Value: 1}}
+	if !room.advanceDungeonCoins(100*time.Millisecond) || room.combat.coins[0].X >= player.position.X+63 {
+		t.Fatal("a coin just under four tiles away did not start moving toward the player")
+	}
+	for range 10 {
+		room.advanceDungeonCoins(100 * time.Millisecond)
+	}
+	if len(room.combat.coins) != 0 || player.combat.coins != 1 {
+		t.Fatal("the distant coin did not reach the player")
+	}
+}

@@ -219,14 +219,15 @@ func TestDungeonCombatSharesEnemyDamageAndRetainsVitals(t *testing.T) {
 	sendOnline(t, resumed, protocol.Message{Action: "dungeon_next", Room: first.Room, World: first.World})
 	next := readDungeonFloor(t, resumed, 2)
 	peerNext := readDungeonFloor(t, guest, 2)
-	if next.Combat.Vitals != expectedVitals || peerNext.Combat.Vitals != protocol.DefaultVitals() ||
+	if !next.Combat.Valid(next.Dungeon) || next.Combat.Vitals != expectedVitals || peerNext.Combat.Vitals != protocol.DefaultVitals() ||
 		!reflect.DeepEqual(next.Combat.EnemyHP, peerNext.Combat.EnemyHP) {
 		t.Fatal("advancing did not preserve personal stats and synchronize enemies")
 	}
 	for index, enemy := range next.Dungeon.Enemies {
 		expectedHP := 0
 		if enemy.Kind != protocol.EnemyMimic && enemy.Wave == 0 {
-			expectedHP = protocol.EnemyMaxHP(enemy.Kind)
+			baseHP := protocol.EnemyMaxHP(enemy.Kind)
+			expectedHP = baseHP + (baseHP+2)/5
 		}
 		if next.Combat.EnemyHP[index] != expectedHP {
 			t.Fatalf("enemy %d on a fresh floor has %d HP, want %d", index, next.Combat.EnemyHP[index], expectedHP)

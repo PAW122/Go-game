@@ -133,16 +133,26 @@ func (floor *DungeonFloor) validDungeonWaves() bool {
 }
 
 func (combat *DungeonCombat) validRoomState(floor *DungeonFloor) bool {
-	defaultLoadout := DungeonLoadout()
-	for index, item := range combat.ActiveLoadout() {
-		if item != defaultLoadout[index] && ShopLoadoutSlot(item) != index {
+	potionSlot := false
+	for _, item := range combat.ActiveLoadout() {
+		if item == ItemHealingPotion {
+			if potionSlot {
+				return false
+			}
+			potionSlot = true
+		} else if _, known := Weapon(item); !known && item != "" {
 			return false
 		}
+	}
+	if combat.Vitals.Potions > 0 && !potionSlot {
+		return false
 	}
 	if combat.ChestOpened {
 		if _, found := floor.Feature(FeatureChest); !found {
 			return false
 		}
+	} else if combat.ChestMimic {
+		return false
 	}
 	if len(combat.RoomWaves) != 0 && len(combat.RoomWaves) != len(floor.Rooms) {
 		return false

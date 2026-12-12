@@ -1,7 +1,9 @@
 package server
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	"game/internal/protocol"
 )
@@ -40,7 +42,8 @@ func TestOnlineDungeonShopAndChestSynchronizePersonalAndSharedState(t *testing.T
 	readOnlineAction(t, host, "animation")
 	sendOnline(t, host, protocol.Message{Action: protocol.ActionDungeonBuy, Room: party.Room, World: world, Item: protocol.ItemCrossbow})
 	spent := readOnlineAction(t, host, protocol.ActionDungeonCombat).Combat
-	if !spent.Valid(floor) || spent.Coins != potionPrice || spent.ActiveLoadout()[2] != protocol.ItemCrossbow {
+	if !spent.Valid(floor) || spent.Coins != potionPrice || spent.ActiveLoadout()[2] != protocol.ItemCrossbow ||
+		len(spent.ItemDrops) != 1 || spent.ItemDrops[0].Item != protocol.ItemBow {
 		t.Fatalf("host did not receive the crossbow purchase: %+v", spent)
 	}
 	sendOnline(t, host, protocol.Message{Action: protocol.ActionDungeonBuy, Room: party.Room, World: world, Item: protocol.ItemHealingPotion})
@@ -60,24 +63,60 @@ func TestOnlineDungeonShopAndChestSynchronizePersonalAndSharedState(t *testing.T
 	sendOnline(t, guest, onlinePosition(party.Room, world, float32(chest.x), float32(chest.y), false))
 	readOnlineAction(t, guest, "animation")
 	sendOnline(t, guest, protocol.Message{Action: protocol.ActionDungeonOpenChest, Room: party.Room, World: world})
-	for index, opened := range []*protocol.DungeonCombat{
-		readOnlineAction(t, host, protocol.ActionDungeonCombat).Combat,
-		readOnlineAction(t, guest, protocol.ActionDungeonCombat).Combat,
-	} {
-		wantCoins, wantLoadout := 0, spent.Loadout
+	chestOpened := func(message protocol.Message) bool {
+		return message.Action == protocol.ActionDungeonCombat && message.Combat != nil && message.Combat.ChestOpened
+	}
+	hostOpened := readOnlineUntil(t, host, chestOpened).Combat
+	guestOpened := readOnlineUntil(t, guest, chestOpened).Combat
+	for index, opened := range []*protocol.DungeonCombat{hostOpened, guestOpened} {
+		wantLoadout, wantPotions := spent.Loadout, protocol.StartingPotions+1
 		if index == 1 {
-			wantCoins, wantLoadout = 8, protocol.DungeonLoadout()
+			wantLoadout, wantPotions = protocol.DungeonLoadout(), protocol.StartingPotions
 		}
-		if !opened.Valid(floor) || !opened.ChestOpened || opened.Coins != wantCoins || opened.Loadout != wantLoadout || opened.EnemyHP[0] != 0 {
+		if !opened.Valid(floor) || opened.Coins != 0 || opened.Loadout != wantLoadout || opened.Vitals.Potions != wantPotions ||
+			opened.EnemyHP[0] != 0 || len(opened.ItemDrops) != 3 || len(opened.CoinDrops) != protocol.DungeonChestCoins {
 			t.Fatalf("member %d did not receive shared chest and their own inventory: %+v", index, opened)
 		}
+	}
+	if !slices.Equal(hostOpened.ItemDrops, guestOpened.ItemDrops) {
+		t.Fatal("players saw different chest items")
+	}
+	weaponIndex := slices.IndexFunc(guestOpened.ItemDrops, func(drop protocol.DungeonItemDrop) bool {
+		return drop.ChestAt > 0 && drop.Item != protocol.ItemHealingPotion
+	})
+	if weaponIndex < 0 {
+		t.Fatal("the opened chest did not drop a weapon")
+	}
+	weapon := guestOpened.ItemDrops[weaponIndex]
+	pickup := protocol.Message{
+		Action: protocol.ActionDungeonPickup, Room: party.Room, World: world, DropID: weapon.ID, HotbarSlot: 4,
+	}
+	time.Sleep(protocol.DungeonItemDropFlightMillis * time.Millisecond)
+	sendOnline(t, host, pickup)
+	if rejection := readOnlineAction(t, host, "error"); rejection.Text != "Move closer to the item" {
+		t.Fatalf("out-of-reach weapon pickup did not receive feedback: %+v", rejection)
+	}
+	sendOnline(t, guest, pickup)
+	itemSwapped := func(message protocol.Message) bool {
+		return message.Action == protocol.ActionDungeonCombat && message.Combat != nil &&
+			slices.ContainsFunc(message.Combat.ItemDrops, func(drop protocol.DungeonItemDrop) bool {
+				return drop.Item == protocol.ItemRifle && drop.ID != weapon.ID
+			})
+	}
+	hostSwap := readOnlineUntil(t, host, itemSwapped).Combat
+	guestSwap := readOnlineUntil(t, guest, itemSwapped).Combat
+	if !hostSwap.Valid(floor) || !guestSwap.Valid(floor) || !slices.Equal(hostSwap.ItemDrops, guestSwap.ItemDrops) ||
+		hostSwap.Loadout != spent.Loadout || guestSwap.ActiveLoadout()[4] != weapon.Item ||
+		slices.ContainsFunc(guestSwap.ItemDrops, func(drop protocol.DungeonItemDrop) bool { return drop.ID == weapon.ID }) {
+		t.Fatalf("weapon pickup did not swap the guest's active slot and sync the dropped rifle: host=%+v guest=%+v", hostSwap, guestSwap)
 	}
 	if err := host.Close(); err != nil {
 		t.Fatal(err)
 	}
 	host, _ = onlineConnect(t, address, "Ada", identity.Token)
 	restored := readDungeonFloor(t, host, 1).Combat
-	if !restored.Valid(floor) || !restored.ChestOpened || restored.ActiveLoadout()[2] != protocol.ItemCrossbow || restored.Vitals.Potions != protocol.StartingPotions+1 {
+	if !restored.Valid(floor) || !restored.ChestOpened || restored.ActiveLoadout()[2] != protocol.ItemCrossbow ||
+		restored.Vitals.Potions != protocol.StartingPotions+1 || !slices.Equal(restored.ItemDrops, hostSwap.ItemDrops) {
 		t.Fatalf("reconnecting changed the purchased inventory or chest state: %+v", restored)
 	}
 }
@@ -105,7 +144,8 @@ func TestDungeonShopChecksReachCoinsAndOwnership(t *testing.T) {
 	hub.buyDungeonItem(player, item)
 	snapshot := readProjectileMessage(t, player).Combat
 	if !snapshot.Valid(floor) || snapshot.Coins != 0 || !player.combat.ownsItem(protocol.ItemSpear) ||
-		player.combat.ownsItem(protocol.ItemSword) || snapshot.Loadout[1] != protocol.ItemSpear {
+		player.combat.ownsItem(protocol.ItemSword) || snapshot.Loadout[1] != protocol.ItemSpear ||
+		len(snapshot.ItemDrops) != 1 || snapshot.ItemDrops[0].Item != protocol.ItemSword {
 		t.Fatalf("the purchase did not replace the sword and debit exactly %d coins: %+v", price, snapshot)
 	}
 	player.combat.coins = price
@@ -124,6 +164,44 @@ func TestDungeonShopChecksReachCoinsAndOwnership(t *testing.T) {
 	}
 }
 
+func TestDungeonShopReservesGroundSpaceForChest(t *testing.T) {
+	shopTile, chestTile := protocol.Tile{Column: 5, Row: 2}, protocol.Tile{Column: 11, Row: 2}
+	room, player, floor := projectileTestRoom([]protocol.EnemySpawn{{Kind: protocol.EnemyMimic, Tile: chestTile}})
+	floor.Spawn, floor.Exit = protocol.Tile{Column: 1, Row: 2}, protocol.Tile{Column: 14, Row: 2}
+	floor.Rooms = []protocol.DungeonRoom{{Column: 4, Row: 1, Width: 4, Height: 3}, {Column: 10, Row: 1, Width: 4, Height: 3}}
+	floor.Features = []protocol.DungeonFeature{{Kind: protocol.FeatureShop, Tile: shopTile, Room: 0}, {Kind: protocol.FeatureChest, Tile: chestTile, Room: 1}}
+	room.setDungeonCombat(floor)
+	room.combat.chestMimic = false
+	merchant := combatTileCenter(shopTile)
+	player.position.X, player.position.Y = float32(merchant.x), float32(merchant.y)
+	price := protocol.DungeonShopPrice(protocol.ItemSpear)
+	player.combat.coins = price
+	for range protocol.MaxDungeonItemDrops - 2 {
+		room.dropDungeonItem(protocol.ItemSword, 1, merchant, 0)
+	}
+	hub := &onlineHub{}
+	purchase := protocol.Message{Room: room.id, World: room.world, Item: protocol.ItemSpear}
+	hub.buyDungeonItem(player, purchase)
+	if rejected := readProjectileMessage(t, player); rejected.Action != "error" ||
+		player.combat.coins != price || player.combat.ownsItem(protocol.ItemSpear) {
+		t.Fatalf("purchase used space reserved for the chest or charged the player: %+v", rejected)
+	}
+
+	room.combat.items = room.combat.items[1:]
+	hub.buyDungeonItem(player, purchase)
+	if bought := readProjectileMessage(t, player).Combat; !bought.Valid(floor) || bought.Coins != 0 ||
+		bought.ActiveLoadout()[1] != protocol.ItemSpear || len(bought.ItemDrops) != protocol.MaxDungeonItemDrops-2 {
+		t.Fatalf("purchase did not leave the displaced sword on the ground: %+v", bought)
+	}
+	chest := combatTileCenter(chestTile)
+	player.position.X, player.position.Y = float32(chest.x), float32(chest.y)
+	hub.openDungeonChest(player, protocol.Message{Room: room.id, World: room.world})
+	if opened := readProjectileMessage(t, player).Combat; !opened.Valid(floor) || !opened.ChestOpened ||
+		len(opened.ItemDrops) != protocol.MaxDungeonItemDrops {
+		t.Fatalf("chest did not fill the remaining ground slots: %+v", opened)
+	}
+}
+
 func TestDungeonChestSharedRewardOrRoamingMimic(t *testing.T) {
 	for _, variant := range []struct {
 		name  string
@@ -132,6 +210,7 @@ func TestDungeonChestSharedRewardOrRoamingMimic(t *testing.T) {
 		t.Run(variant.name, func(t *testing.T) {
 			tile := protocol.Tile{Column: 2, Row: 2}
 			room, player, floor := projectileTestRoom([]protocol.EnemySpawn{{Kind: protocol.EnemyMimic, Tile: tile}})
+			floor.Level = 3
 			floor.Rooms = []protocol.DungeonRoom{{Column: 1, Row: 1, Width: 3, Height: 3}}
 			floor.Features = []protocol.DungeonFeature{{Kind: protocol.FeatureChest, Tile: tile}}
 			room.setDungeonCombat(floor)
@@ -146,7 +225,7 @@ func TestDungeonChestSharedRewardOrRoamingMimic(t *testing.T) {
 			hub := &onlineHub{}
 			hub.openDungeonChest(player, message)
 			opened := readProjectileMessage(t, guest).Combat
-			if !opened.Valid(floor) || !opened.ChestOpened {
+			if !opened.Valid(floor) || !opened.ChestOpened || opened.ChestMimic != variant.mimic {
 				t.Fatal("the chest opening was not synchronized to the second player")
 			}
 			hub.openDungeonChest(guest, message)
@@ -154,13 +233,14 @@ func TestDungeonChestSharedRewardOrRoamingMimic(t *testing.T) {
 				t.Fatal("the second player received a duplicate chest reward")
 			}
 			if !variant.mimic {
-				if player.combat.coins != 8 || player.combat.vitals.Potions != protocol.StartingPotions+1 || opened.EnemyHP[0] != 0 {
-					t.Fatal("a normal chest did not grant just the coins and potion")
+				if player.combat.coins != 0 || player.combat.vitals.Potions != protocol.StartingPotions || opened.EnemyHP[0] != 0 ||
+					len(room.combat.items) != 2 || len(room.combat.coins) != protocol.DungeonChestCoins {
+					t.Fatal("a normal chest did not leave exactly one set of coins and items on the floor")
 				}
 				return
 			}
 			if player.combat.coins != 0 || player.combat.vitals.Potions != protocol.StartingPotions ||
-				opened.EnemyHP[0] != protocol.EnemyMaxHP(protocol.EnemyMimic) {
+				opened.EnemyHP[0] != floor.EnemyMaxHP(protocol.EnemyMimic) || len(room.combat.items) != 0 || len(room.combat.coins) != 0 {
 				t.Fatal("the mimic did not activate or produced a normal reward")
 			}
 			player.position.X = 120
@@ -172,5 +252,50 @@ func TestDungeonChestSharedRewardOrRoamingMimic(t *testing.T) {
 				t.Fatalf("mimic failed to pursue and reach the player outside its chest room: %+v", position)
 			}
 		})
+	}
+}
+
+func TestDungeonPotionStackCanBeSwappedAndBoughtAgain(t *testing.T) {
+	room, player, floor := projectileTestRoom(nil)
+	tile := protocol.Tile{Column: 2, Row: 2}
+	floor.Rooms = []protocol.DungeonRoom{{Column: 1, Row: 1, Width: 3, Height: 3}}
+	floor.Features = []protocol.DungeonFeature{{Kind: protocol.FeatureShop, Tile: tile}}
+	hub := &onlineHub{}
+	room.dropDungeonItem(protocol.ItemSpear, 1, combatTileCenter(tile), 0)
+	pickup := protocol.Message{
+		Room: room.id, World: room.world, DropID: room.combat.items[0].ID, HotbarSlot: 5,
+	}
+	player.combat.vitals.HP = 0
+	hub.pickupDungeonItem(player, pickup)
+	if len(room.combat.items) != 1 || room.combat.items[0].ID != pickup.DropID {
+		t.Fatal("a defeated player picked up the spear")
+	}
+	player.combat.vitals.HP = protocol.MaxHP
+	hub.pickupDungeonItem(player, pickup)
+	swapped := readProjectileMessage(t, player).Combat
+	if !swapped.Valid(floor) || swapped.Vitals.Potions != 0 || swapped.ActiveLoadout()[5] != protocol.ItemSpear ||
+		len(swapped.ItemDrops) != 1 || swapped.ItemDrops[0].Item != protocol.ItemHealingPotion ||
+		swapped.ItemDrops[0].Quantity != protocol.StartingPotions || swapped.ItemDrops[0].ID == pickup.DropID {
+		t.Fatalf("the discarded potion stack was lost or split: %+v", swapped)
+	}
+	hub.pickupDungeonItem(player, pickup)
+	if len(room.combat.items) != 1 || room.combat.items[0] != swapped.ItemDrops[0] {
+		t.Fatal("replaying the pickup swapped the discarded potion stack")
+	}
+
+	player.combat.coins = protocol.DungeonShopPrice(protocol.ItemHealingPotion)
+	hub.buyDungeonItem(player, protocol.Message{Room: room.id, World: room.world, Item: protocol.ItemHealingPotion})
+	bought := readProjectileMessage(t, player).Combat
+	if !bought.Valid(floor) || bought.Vitals.Potions != 0 || bought.Coins != 0 || len(bought.ItemDrops) != 2 ||
+		bought.ItemDrops[1].Item != protocol.ItemHealingPotion || bought.ItemDrops[1].Quantity != 1 {
+		t.Fatalf("a player without a potion slot could not buy a potion on the ground: %+v", bought)
+	}
+	readProjectileMessage(t, player) // Merchant feedback.
+	pickup.DropID, pickup.HotbarSlot = swapped.ItemDrops[0].ID, 0
+	hub.pickupDungeonItem(player, pickup)
+	picked := readProjectileMessage(t, player).Combat
+	if !picked.Valid(floor) || picked.Vitals.Potions != protocol.StartingPotions ||
+		picked.ActiveLoadout()[0] != protocol.ItemHealingPotion || picked.ItemDrops[1].Item != protocol.ItemAxe {
+		t.Fatalf("the dropped potion stack could not be swapped into a different slot: %+v", picked)
 	}
 }

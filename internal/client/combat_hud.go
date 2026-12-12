@@ -126,6 +126,8 @@ func combatItemArt(item protocol.ItemKind) (int, string) {
 		return -1, "Spear"
 	case protocol.ItemCrossbow:
 		return -1, "Crossbow"
+	case "":
+		return -1, "Empty"
 	default:
 		return -1, ""
 	}

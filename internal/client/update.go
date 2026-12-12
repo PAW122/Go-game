@@ -16,10 +16,10 @@ func (g *game) update() {
 		step := min(remaining, 0.04)
 		x := g.playerDest.X + g.movement.X*step*speedScale
 		y := g.playerDest.Y + g.movement.Y*step*speedScale
-		if g.canWalk(x, g.playerDest.Y) {
+		if g.canMoveTo(x, g.playerDest.Y) {
 			g.playerDest.X = x
 		}
-		if g.canWalk(g.playerDest.X, y) {
+		if g.canMoveTo(g.playerDest.X, y) {
 			g.playerDest.Y = y
 		}
 		remaining -= step
@@ -54,4 +54,11 @@ func (g *game) canWalk(x, y float32) bool {
 	column, row := int(x/tileSize), int(y/tileSize)
 	return x >= 0 && y >= 0 && g.world.Walkable(column, row) &&
 		!g.dungeonCrateBlocks(column, row) && !g.dungeonDoorBlocks(column, row)
+}
+
+func (g *game) canMoveTo(x, y float32) bool {
+	if g.dungeonPlayerDown() {
+		return g.dungeonFloor.ContainsPosition(x, y)
+	}
+	return g.canWalk(x, y)
 }

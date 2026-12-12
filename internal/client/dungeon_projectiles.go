@@ -9,7 +9,7 @@ import (
 )
 
 func (g *game) drawDungeonProjectiles() {
-	now := g.networkClock()
+	now := g.dungeonClock()
 	for _, projectile := range g.onlineState.Projectiles {
 		age := max(int64(0), now-projectile.ServerTime)
 		if age >= projectile.FlightMillis {

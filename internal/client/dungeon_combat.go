@@ -42,7 +42,7 @@ func (g *game) useDungeonHotbarItem() {
 	if !pressed && !(armed && weapon.AutoFire && rl.IsMouseButtonDown(rl.MouseButtonLeft)) {
 		return
 	}
-	now := time.Now()
+	now := time.UnixMilli(g.dungeonClock())
 	if g.online == nil || !g.onlineState.RoomReady || now.Before(g.nextItemUse) {
 		return
 	}
@@ -103,7 +103,7 @@ func (g *game) drawHeldItem(item protocol.ItemKind) {
 
 func (g *game) drawDungeonAttacks() {
 	const lifetime = 155
-	now := g.networkClock()
+	now := g.dungeonClock()
 	for _, attack := range g.onlineState.Attacks {
 		age := max(int64(0), now-attack.ServerTime)
 		if age >= lifetime {

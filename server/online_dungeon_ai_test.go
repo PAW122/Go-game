@@ -75,6 +75,7 @@ func TestDungeonCrateBlocksEnemySightUntilDestroyed(t *testing.T) {
 
 func TestDungeonEnemyTracksThePlayerOnlyInsideItsRoom(t *testing.T) {
 	room, player := dungeonRangedAITestRoom(protocol.EnemySkeleton, nil)
+	room.dungeon.Level = 3
 	room.dungeon.Rooms = []protocol.DungeonRoom{{Column: 2, Row: 1, Width: 8, Height: 6}}
 	room.setDungeonCombat(room.dungeon)
 	enemy := &room.combat.enemies[0]
@@ -89,7 +90,7 @@ func TestDungeonEnemyTracksThePlayerOnlyInsideItsRoom(t *testing.T) {
 	entered := protocol.Tile{Column: 8, Row: 3}
 	setAITestPlayerTile(player, entered)
 	room.advanceDungeonEnemies(dungeonCombatInterval)
-	if !enemy.hasLastSeen || !enemy.moving || enemy.lastSeen != combatTileCenter(entered) {
+	if !enemy.hasLastSeen || !enemy.moving || enemy.lastSeen != combatTileCenter(entered) || enemy.position.x-spawn.x <= 6.9 {
 		t.Fatalf("enemy did not pursue the player inside the room: %+v", enemy)
 	}
 	setAITestPlayerTile(player, protocol.Tile{Column: 9, Row: 3})
@@ -102,8 +103,8 @@ func TestDungeonEnemyTracksThePlayerOnlyInsideItsRoom(t *testing.T) {
 	if damage := room.dungeonContactDamage(combatTileCenter(protocol.Tile{Column: 9, Row: 3})); damage != 0 {
 		t.Fatalf("enemy dealt %d contact damage through the threshold", damage)
 	}
-	if damage := room.dungeonContactDamage(enemy.position); damage == 0 {
-		t.Fatal("enemy dealt no contact damage to the player inside the room")
+	if damage := room.dungeonContactDamage(enemy.position); damage != 14 {
+		t.Fatalf("enemy contact dealt %d damage inside the room on floor 3, want 14", damage)
 	}
 }
 

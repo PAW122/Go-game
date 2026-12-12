@@ -3,7 +3,6 @@ package client
 import (
 	"math"
 	"strconv"
-	"time"
 
 	"game/internal/protocol"
 	"game/internal/ui"
@@ -49,19 +48,22 @@ func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
 		g.drawDungeonSpellGround()
 		g.drawDungeonCoins()
 		g.drawDungeonFeatures()
+		g.drawDungeonItemDrops()
 		if g.settings.ShowEnemyPaths {
 			g.drawDungeonEnemyPaths()
 		}
 		g.drawDungeonEnemies()
 	}
 	origin := rl.NewVector2(g.playerDest.Width/2, g.playerDest.Height/2)
-	playerTint := rl.White
 	if g.dungeonPlayerDown() {
-		playerTint = rl.NewColor(138, 139, 158, 220)
-	} else if g.dungeonFloor != nil && time.Now().Before(g.playerHurtUntil) {
-		playerTint = rl.NewColor(255, 119, 131, 255)
+		drawDungeonGhost(rl.NewVector2(g.playerDest.X, g.playerDest.Y), g.dungeonClock())
+	} else {
+		playerTint := rl.White
+		if g.dungeonFloor != nil && g.dungeonClock() < g.playerHurtUntil.UnixMilli() {
+			playerTint = rl.NewColor(255, 119, 131, 255)
+		}
+		rl.DrawTexturePro(g.playerTexture, g.playerSrc, g.playerDest, origin, 0, playerTint)
 	}
-	rl.DrawTexturePro(g.playerTexture, g.playerSrc, g.playerDest, origin, 0, playerTint)
 	if g.zone == protocol.WorldPractice {
 		g.drawHeldItem(protocol.ItemAxe)
 	} else if g.dungeonFloor != nil && !g.dungeonPlayerDown() {
@@ -69,6 +71,10 @@ func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
 	}
 	for _, state := range remotePlayers {
 		if state.World != g.zone {
+			continue
+		}
+		if state.Ghost {
+			drawDungeonGhost(rl.NewVector2(state.X, state.Y), g.dungeonClock())
 			continue
 		}
 		frame := protocol.AnimationFrame(g.networkClock(), state.AnimationStart, state.Moving)
@@ -120,7 +126,11 @@ func (g *game) drawStations() {
 		x, y := point.X-width/2, point.Y-height+6
 		rl.DrawTextureRec(texture, rl.NewRectangle(0, 0, width, height), rl.NewVector2(x, y), rl.White)
 		if object.page == ui.LobbyStart || g.zone == protocol.WorldPractice || g.dungeonFloor != nil {
-			frame := float32(int(rl.GetTime()*9)%4) * 16
+			now := g.networkClock()
+			if g.dungeonFloor != nil {
+				now = g.dungeonClock()
+			}
+			frame := float32(now/111%4) * 16
 			source := rl.NewRectangle(256+frame, 144, 16, 16)
 			rl.DrawTexturePro(g.portalEffect, source, rl.NewRectangle(point.X-14, y+18, 28, 28), rl.Vector2{}, 0, rl.White)
 		}

@@ -2,6 +2,7 @@ package client
 
 import (
 	"math"
+	"strconv"
 
 	"game/internal/protocol"
 
@@ -10,13 +11,17 @@ import (
 
 func (g *game) drawDungeonEnemies() {
 	idleFrames := [...]int{0, 1, 2, 1}
-	tick := int(rl.GetTime() * 6)
-	now := g.networkClock()
+	now := g.dungeonClock()
+	tick := int(max(0, now) / 166 % int64(len(idleFrames)))
 	shadow := rl.NewColor(22, 18, 30, 130)
 	topLeft, bottomRight := g.dungeonViewport()
+	levelLabel := ""
+	if g.settings.ShowEnemyLevels {
+		levelLabel = "Lv " + strconv.Itoa(g.dungeonFloor.Level)
+	}
 	const spriteMargin = 3 * tileSize
 	for index, enemy := range g.dungeonFloor.Enemies {
-		maxHP := protocol.EnemyMaxHP(enemy.Kind)
+		maxHP := g.dungeonFloor.EnemyMaxHP(enemy.Kind)
 		hp := maxHP
 		if combat := g.onlineState.Combat; combat != nil && index < len(combat.EnemyHP) {
 			hp = combat.EnemyHP[index]
@@ -42,7 +47,7 @@ func (g *game) drawDungeonEnemies() {
 		if enemy.Kind == protocol.EnemyMimic {
 			rl.DrawEllipse(int32(position.X), int32(position.Y+5), 14, 4, shadow)
 			drawDungeonTreasure(position, true)
-			drawEnemyHealth(position.X, position.Y-23, hp, maxHP)
+			drawEnemyHealth(position.X, position.Y-23, hp, maxHP, levelLabel)
 			continue
 		}
 		texture := g.skeletonTexture
@@ -68,7 +73,7 @@ func (g *game) drawDungeonEnemies() {
 		} else if protocol.IsDungeonMage(enemy.Kind) {
 			drawDungeonMageStaff(position, tint)
 		}
-		drawEnemyHealth(position.X, destination.Y-5, hp, maxHP)
+		drawEnemyHealth(position.X, destination.Y-5, hp, maxHP, levelLabel)
 	}
 }
 
@@ -155,11 +160,19 @@ func drawSniperLaser(from, target rl.Vector2, progress float32) {
 	rl.DrawCircleV(target, 1.2, rl.NewColor(255, 163, 123, 245))
 }
 
-func drawEnemyHealth(x, y float32, hp, maxHP int) {
+func drawEnemyHealth(x, y float32, hp, maxHP int, levelLabel string) {
 	const width = 24
 	left, top := int32(x)-width/2, int32(y)
-	rl.DrawRectangle(left-1, top-1, width+2, 5, rl.NewColor(18, 19, 26, 245))
+	background := rl.NewColor(18, 19, 26, 245)
+	rl.DrawRectangle(left-1, top-1, width+2, 5, background)
 	rl.DrawRectangle(left, top, width, 3, rl.NewColor(79, 45, 59, 255))
 	fill := max(1, int32(width*hp/maxHP))
 	rl.DrawRectangle(left, top, fill, 3, rl.NewColor(226, 102, 113, 255))
+	if levelLabel != "" {
+		const fontSize = 10
+		textWidth := rl.MeasureText(levelLabel, fontSize)
+		textX, textY := int32(x)-textWidth/2, top-fontSize-3
+		rl.DrawRectangle(textX-3, textY-1, textWidth+6, fontSize+2, background)
+		rl.DrawText(levelLabel, textX, textY, fontSize, rl.NewColor(248, 215, 144, 255))
+	}
 }

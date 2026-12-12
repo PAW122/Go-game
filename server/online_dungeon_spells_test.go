@@ -18,10 +18,12 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 		{Kind: protocol.EnemySlime, Tile: protocol.Tile{Column: 8, Row: 6}},
 		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 13, Row: 5}},
 	})
+	room.dungeon.Level = 3
+	room.setDungeonCombat(room.dungeon)
 	hub := &onlineHub{}
 	now := time.Unix(1000, 0)
-	maxSkeleton := protocol.EnemyMaxHP(protocol.EnemySkeleton)
-	maxArcher := protocol.EnemyMaxHP(protocol.EnemyArcher)
+	maxSkeleton := room.dungeon.EnemyMaxHP(protocol.EnemySkeleton)
+	maxArcher := room.dungeon.EnemyMaxHP(protocol.EnemyArcher)
 	hp := room.combat.enemyHP
 	hp[1], hp[2], hp[3], hp[4], hp[5] = maxSkeleton-5, maxArcher-15, 5, 0, 10
 
@@ -30,7 +32,7 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 		t.Fatal("the healer cast while the player was still at the threshold")
 	}
 	setAITestPlayerTile(player, protocol.Tile{Column: 5, Row: 5})
-	if !hub.advanceDungeonSpells(room, now) || !slices.Equal(hp[1:], []int{maxSkeleton, maxArcher - 3, 5, 0, 10}) {
+	if !hub.advanceDungeonSpells(room, now) || !slices.Equal(hp[1:], []int{maxSkeleton, maxArcher - 1, 5, 0, 10}) {
 		t.Fatalf("the healer did not heal only living nearby allies in its room: %v", hp)
 	}
 	spells := room.combat.magic.snapshot()
@@ -44,7 +46,7 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 	if !hub.advanceDungeonSpells(room, now.Add(protocol.DungeonHealEffectMillis*time.Millisecond)) || len(room.combat.magic.snapshot()) != 0 {
 		t.Fatal("the healing pulse remained after the effect finished")
 	}
-	if hub.advanceDungeonSpells(room, now.Add(dungeonHealCooldown-time.Millisecond)) || hp[2] != maxArcher-3 {
+	if hub.advanceDungeonSpells(room, now.Add(dungeonHealCooldown-time.Millisecond)) || hp[2] != maxArcher-1 {
 		t.Fatal("the healer cast during cooldown")
 	}
 	if !hub.advanceDungeonSpells(room, now.Add(dungeonHealCooldown)) || hp[2] != maxArcher {
@@ -56,6 +58,8 @@ func TestDungeonMeteorLocksItsLandingAndDamagesNearbyPlayersOnce(t *testing.T) {
 	room, player := dungeonSpellTestRoom([]protocol.EnemySpawn{
 		{Kind: protocol.EnemyMeteorMage, Tile: protocol.Tile{Column: 6, Row: 5}},
 	})
+	room.dungeon.Level = 3
+	const expectedHP = protocol.MaxHP - 1
 	now := time.Unix(1000, 0)
 	landing := protocol.Tile{Column: 10, Row: 5}
 	setAITestPlayerTile(player, landing)
@@ -82,11 +86,11 @@ func TestDungeonMeteorLocksItsLandingAndDamagesNearbyPlayersOnce(t *testing.T) {
 	if hub.advanceDungeonSpells(room, impactAt.Add(-time.Millisecond)) || bystander.combat.vitals != protocol.DefaultVitals() {
 		t.Fatal("the meteor hit before its announced landing time")
 	}
-	if !hub.advanceDungeonSpells(room, impactAt) || bystander.combat.vitals.Armor != protocol.MaxArmor-dungeonMeteorDamage ||
+	if !hub.advanceDungeonSpells(room, impactAt) || bystander.combat.vitals.Armor != 0 || bystander.combat.vitals.HP != expectedHP ||
 		player.combat.vitals != protocol.DefaultVitals() || outsider.combat.vitals != protocol.DefaultVitals() {
 		t.Fatalf("meteor hit the wrong targets: %+v, %+v, %+v", player.combat.vitals, bystander.combat.vitals, outsider.combat.vitals)
 	}
-	if hub.advanceDungeonSpells(room, impactAt.Add(time.Millisecond)) || bystander.combat.vitals.Armor != protocol.MaxArmor-dungeonMeteorDamage {
+	if hub.advanceDungeonSpells(room, impactAt.Add(time.Millisecond)) || bystander.combat.vitals.HP != expectedHP {
 		t.Fatal("the same meteor landed twice")
 	}
 	if !hub.advanceDungeonSpells(room, impactAt.Add(protocol.DungeonMeteorEffectMillis*time.Millisecond)) || len(room.combat.magic.snapshot()) != 0 {

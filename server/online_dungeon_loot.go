@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	dungeonCoinMagnetRadius = 2 * protocol.TileSize
-	dungeonCoinPickupRadius = 4
+	dungeonCoinMagnetRadius = 4 * protocol.TileSize
+	dungeonCoinPickupRadius = 7
 )
 
 func (r *onlineRoom) damageEnemy(index, damage int) bool {

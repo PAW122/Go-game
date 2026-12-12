@@ -405,6 +405,11 @@ func TestSoloOnlineClientLoadsDungeonAndKeepsItsEncounterGate(t *testing.T) {
 		blocked.CommandError != "Clear at least one combat room before using the portal" {
 		t.Fatalf("the portal did not require a cleared encounter: %+v", blocked)
 	}
+	if !session.SetDungeonPaused(true) {
+		t.Fatal("could not pause the solo dungeon")
+	}
+	paused := waitForOnlineState(t, session, func(state OnlineSnapshot) bool { return state.DungeonClock.PausedAt != 0 })
+	pausedTime := paused.DungeonClock.Time(paused.ServerNow)
 
 	session.mu.Lock()
 	conn := session.connection
@@ -422,6 +427,15 @@ func TestSoloOnlineClientLoadsDungeonAndKeepsItsEncounterGate(t *testing.T) {
 		!slices.Equal(resumed.Combat.CrateHP, blocked.Combat.CrateHP) {
 		t.Fatal("the resumed session did not restore the same dungeon floor")
 	}
+	if resumed.DungeonClock.PausedAt == 0 || resumed.DungeonClock.Time(resumed.ServerNow) != pausedTime {
+		t.Fatal("the solo dungeon did not stay paused through reconnect")
+	}
+	if !session.SetDungeonPaused(false) {
+		t.Fatal("could not resume the solo dungeon")
+	}
+	waitForOnlineState(t, session, func(state OnlineSnapshot) bool {
+		return state.DungeonClock.PausedAt == 0 && state.DungeonClock.Time(state.ServerNow) > pausedTime
+	})
 
 	if !session.Leave() {
 		t.Fatal("could not leave the dungeon room")

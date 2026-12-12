@@ -28,6 +28,7 @@ func TestDungeonEnemySpotsVisiblePlayerAtSixteenTiles(t *testing.T) {
 
 func TestDungeonArcherHoldsPositionAndLocksAimThroughWindup(t *testing.T) {
 	room, player := dungeonRangedAITestRoom(protocol.EnemyArcher, nil)
+	room.dungeon.Level = 3
 	hub := &onlineHub{}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
@@ -68,6 +69,9 @@ func TestDungeonArcherHoldsPositionAndLocksAimThroughWindup(t *testing.T) {
 	shot := readProjectileMessage(t, player)
 	if shot.Action != protocol.ActionDungeonProjectile || !shot.Projectile.Valid(room.dungeon) || !shot.Projectile.Hostile {
 		t.Fatalf("the archer did not launch a valid hostile arrow: %+v", shot)
+	}
+	if damage := room.combat.projectiles[0].damage; damage != 12 {
+		t.Fatalf("arrow deals %d damage on floor 3, want 12", damage)
 	}
 	flight := shot.Projectile
 	dirX, dirY := float64(flight.ToX-flight.FromX), float64(flight.ToY-flight.FromY)

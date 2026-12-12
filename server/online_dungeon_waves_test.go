@@ -10,14 +10,16 @@ import (
 func TestDungeonWaveWaitsForPlayersToEnterAfterClearingFromOutside(t *testing.T) {
 	room := dungeonDoorTestRoom()
 	floor := dungeonWaveTestFloor(2)
+	floor.Level = 3
+	fullHP := floor.EnemyMaxHP(protocol.EnemySlime)
 	room.setDungeonCombat(floor)
 	room.dungeon = floor
 	player := room.host
 	setDungeonDoorTestPosition(player, floor.Spawn)
-	if room.combat.enemyHP[0] == 0 || room.combat.enemyHP[1] != 0 {
+	if room.combat.enemyHP[0] != fullHP || room.combat.enemyHP[1] != 0 {
 		t.Fatal("future enemies were alive before the first wave started")
 	}
-	room.damageEnemy(0, protocol.EnemyMaxHP(protocol.EnemySlime))
+	room.damageEnemy(0, fullHP)
 	if room.refreshDungeonDoors() || room.combat.doors.waves[0] != 1 || room.combat.enemyHP[1] != 0 {
 		t.Fatal("a doorway kill started another wave in an empty room")
 	}
@@ -30,11 +32,11 @@ func TestDungeonWaveWaitsForPlayersToEnterAfterClearingFromOutside(t *testing.T)
 		t.Fatal("standing on the threshold started the next wave")
 	}
 	setDungeonDoorTestPosition(player, protocol.Tile{Column: 4, Row: 3})
-	if !room.refreshDungeonDoors() || room.combat.doors.waves[0] != 2 || room.combat.enemyHP[1] == 0 ||
+	if !room.refreshDungeonDoors() || room.combat.doors.waves[0] != 2 || room.combat.enemyHP[1] != fullHP ||
 		room.dungeonWalkable(gate) {
 		t.Fatal("entering the room did not start its final wave and close its doors")
 	}
-	room.damageEnemy(1, protocol.EnemyMaxHP(protocol.EnemySlime))
+	room.damageEnemy(1, fullHP)
 	if !room.refreshDungeonDoors() || !room.dungeonWalkable(gate) || room.dungeonPortalBlockReason() != "" {
 		t.Fatal("defeating the final wave did not open the room and unlock progression")
 	}

@@ -19,6 +19,8 @@ type dungeonCombat struct {
 	enemyHP         []int
 	enemies         []dungeonEnemy
 	coins           []protocol.DungeonCoin
+	items           []protocol.DungeonItemDrop
+	nextItemDropID  uint64
 	chestOpened     bool
 	chestMimic      bool
 	magic           dungeonMagic
@@ -45,6 +47,10 @@ func (r *onlineRoom) setDungeonCombat(floor *protocol.DungeonFloor) {
 		r.stopCombat()
 	}
 	r.combat = nil
+	if floor == nil {
+		r.dungeonPausedAt = time.Time{}
+		r.dungeonPauseDuration = 0
+	}
 	if floor != nil {
 		r.combat = &dungeonCombat{
 			enemyHP:    make([]int, len(floor.Enemies)),
@@ -55,7 +61,7 @@ func (r *onlineRoom) setDungeonCombat(floor *protocol.DungeonFloor) {
 		}
 		for i, enemy := range floor.Enemies {
 			if enemy.Kind != protocol.EnemyMimic && enemy.Wave == 0 {
-				r.combat.enemyHP[i] = protocol.EnemyMaxHP(enemy.Kind)
+				r.combat.enemyHP[i] = floor.EnemyMaxHP(enemy.Kind)
 			}
 			r.combat.enemies[i] = newDungeonEnemy(floor, enemy.Tile, i)
 		}
@@ -82,17 +88,18 @@ func (r *onlineRoom) stopCombat() {
 
 func (h *onlineHub) scheduleDungeonCombat(room *onlineRoom) {
 	combat := room.combat
-	if combat == nil || combat.timer != nil {
+	if combat == nil || combat.timer != nil || !room.dungeonPausedAt.IsZero() {
 		return
 	}
-	combat.timer = time.AfterFunc(dungeonCombatInterval, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(dungeonCombatInterval, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if room.combat != combat {
+		if room.combat != combat || combat.timer != timer {
 			return
 		}
 		combat.timer = nil
-		now := time.Now()
+		now := room.dungeonTime(time.Now())
 		active := false
 		roomChanged := room.refreshDungeonDoors()
 		var changedVitals []*onlinePlayer
@@ -127,6 +134,7 @@ func (h *onlineHub) scheduleDungeonCombat(room *onlineRoom) {
 			h.scheduleDungeonCombat(room)
 		}
 	})
+	combat.timer = timer
 }
 
 func (p *onlinePlayer) tickDungeonVitals(now time.Time) bool {
@@ -143,14 +151,16 @@ func (p *onlinePlayer) tickDungeonVitals(now time.Time) bool {
 }
 
 func (h *onlineHub) stopDefeatedDungeonPlayer(member *onlinePlayer, now time.Time) {
-	if member.combat.vitals.HP != 0 || !member.position.Moving {
+	if member.combat.vitals.HP != 0 || member.position.ID == "" || member.position.Ghost {
 		return
 	}
+	wallTime := now.Add(member.room.dungeonPauseDuration).UnixMilli()
 	member.sequence++
 	member.position.Seq = member.sequence
 	member.position.Moving = false
-	member.position.ServerTime = now.UnixMilli()
-	member.position.AnimationStart = now.UnixMilli()
+	member.position.Ghost = true
+	member.position.ServerTime = wallTime
+	member.position.AnimationStart = wallTime
 	h.broadcastRoomPosition(member)
 }
 
@@ -212,7 +222,9 @@ func (c *dungeonCombat) snapshot() protocol.DungeonCombat {
 		EnemyHP: slices.Clone(c.enemyHP), EnemyPositions: positions, EnemyPaths: paths,
 		CrateHP: slices.Clone(c.crates.hp), ClosedRooms: slices.Clone(c.doors.closedRooms),
 		CoinDrops: slices.Clone(c.coins), Spells: c.magic.snapshot(), ChestOpened: c.chestOpened,
-		RoomWaves: slices.Clone(c.doors.waves),
+		ChestMimic: c.chestOpened && c.chestMimic,
+		ItemDrops:  slices.Clone(c.items),
+		RoomWaves:  slices.Clone(c.doors.waves),
 	}
 }
 

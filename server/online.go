@@ -276,14 +276,20 @@ func (h *onlineHub) handle(player *onlinePlayer, session *onlineSession, message
 		h.enterDungeon(player, message.Room)
 	case "dungeon_next":
 		h.advanceDungeon(player, message.Room, message.World)
+	case protocol.ActionDungeonPause:
+		h.setDungeonPaused(player, message, time.Now())
 	case protocol.ActionDungeonUse:
 		h.useDungeonItem(player, message)
 	case protocol.ActionDungeonBuy:
 		h.buyDungeonItem(player, message)
 	case protocol.ActionDungeonOpenChest:
 		h.openDungeonChest(player, message)
+	case protocol.ActionDungeonPickup:
+		h.pickupDungeonItem(player, message)
 	case protocol.ActionDungeonBowDraw, protocol.ActionDungeonBowCancel:
-		player.setDungeonBowDraw(message, time.Now())
+		if player.room != nil {
+			player.setDungeonBowDraw(message, player.room.dungeonTime(time.Now()))
+		}
 	case "loop":
 		h.updateRoomPosition(player, message)
 	case "chat":

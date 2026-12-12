@@ -55,6 +55,7 @@ func (h *onlineHub) launchRangedEnemyProjectiles(room *onlineRoom, kind string, 
 	if !found || distance < 0.01 {
 		return
 	}
+	damage := room.dungeon.EnemyPower(weapon.Damage)
 	direct := combatPoint{dx / distance, dy / distance}
 	for pellet := 0; pellet < weapon.Pellets; pellet++ {
 		direction := direct
@@ -70,7 +71,7 @@ func (h *onlineHub) launchRangedEnemyProjectiles(room *onlineRoom, kind string, 
 		}
 		h.launchCombatProjectile(room, "", dungeonProjectile{
 			item: weapon.Item, from: from, direction: direction, started: now,
-			speed: float64(weapon.ProjectileSpeed), reach: float64(weapon.Range), damage: weapon.Damage, hostile: true,
+			speed: float64(weapon.ProjectileSpeed), reach: float64(weapon.Range), damage: damage, hostile: true,
 		})
 	}
 }
@@ -166,19 +167,21 @@ func (r *onlineRoom) findProjectileContact(p dungeonProjectile, traveled float64
 
 func (h *onlineHub) scheduleDungeonProjectiles(room *onlineRoom) {
 	combat := room.combat
-	if combat == nil || combat.projectileTimer != nil || len(combat.projectiles) == 0 {
+	if combat == nil || combat.projectileTimer != nil || len(combat.projectiles) == 0 || !room.dungeonPausedAt.IsZero() {
 		return
 	}
-	combat.projectileTimer = time.AfterFunc(dungeonProjectileInterval, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(dungeonProjectileInterval, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if room.combat != combat {
+		if room.combat != combat || combat.projectileTimer != timer {
 			return
 		}
 		combat.projectileTimer = nil
-		h.advanceDungeonProjectiles(room, time.Now())
+		h.advanceDungeonProjectiles(room, room.dungeonTime(time.Now()))
 		h.scheduleDungeonProjectiles(room)
 	})
+	combat.projectileTimer = timer
 }
 
 func (h *onlineHub) advanceDungeonProjectiles(room *onlineRoom, now time.Time) {

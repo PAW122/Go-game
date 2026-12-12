@@ -34,6 +34,7 @@ const (
 	ActionDungeonImpact            = "dungeon_impact"
 	ActionDungeonPositionCorrected = "dungeon_position"
 	ActionDungeonOpenChest         = "dungeon_open_chest"
+	ActionDungeonPickup            = "dungeon_pickup"
 	ActionDungeonBuy               = "dungeon_buy"
 )
 
@@ -117,6 +118,21 @@ func EnemyMaxHP(kind string) int {
 	}
 }
 
+func (floor *DungeonFloor) EnemyMaxHP(kind string) int {
+	return floor.scaleEnemyStat(EnemyMaxHP(kind), 20)
+}
+
+func (floor *DungeonFloor) EnemyPower(base int) int {
+	return floor.scaleEnemyStat(base, 10)
+}
+
+func (floor *DungeonFloor) scaleEnemyStat(base, percentPerFloor int) int {
+	increase := base * percentPerFloor
+	// Avoid overflow for large floor levels received over the wire.
+	depth := min(max(1, floor.Level)-1, (math.MaxInt-50)/max(1, increase))
+	return base + (increase*depth+50)/100
+}
+
 type Vitals struct {
 	HP      int `json:"hp"`
 	Armor   int `json:"armor"`
@@ -145,8 +161,10 @@ type DungeonCombat struct {
 	Coins          int                 `json:"coins"`
 	Loadout        [6]ItemKind         `json:"loadout"`
 	ChestOpened    bool                `json:"chest_opened,omitempty"`
+	ChestMimic     bool                `json:"chest_mimic,omitempty"`
 	RoomWaves      []int               `json:"room_waves,omitempty"`
 	CoinDrops      []DungeonCoin       `json:"coin_drops,omitempty"`
+	ItemDrops      []DungeonItemDrop   `json:"item_drops,omitempty"`
 	Spells         []DungeonSpell      `json:"spells,omitempty"`
 	EnemyHP        []int               `json:"enemy_hp"`
 	EnemyPositions []DungeonEnemyState `json:"enemy_positions,omitempty"`
@@ -171,7 +189,7 @@ func (combat *DungeonCombat) Valid(floor *DungeonFloor) bool {
 		return false
 	}
 	for index, hp := range combat.EnemyHP {
-		if hp < 0 || hp > EnemyMaxHP(floor.Enemies[index].Kind) {
+		if hp < 0 || hp > floor.EnemyMaxHP(floor.Enemies[index].Kind) {
 			return false
 		}
 	}

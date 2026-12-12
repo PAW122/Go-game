@@ -7,7 +7,7 @@ const (
 )
 
 // OnlineVersion changes when the online lobby requires a coordinated client and server update.
-const OnlineVersion = 7
+const OnlineVersion = 8
 
 const ActionVersionMismatch = "version_mismatch"
 
@@ -34,7 +34,12 @@ type Message struct {
 	Players        []Presence         `json:"players,omitempty"`
 	States         []PlayerState      `json:"states,omitempty"`
 	Dungeon        *DungeonFloor      `json:"dungeon,omitempty"`
+	DungeonClock   *DungeonClock      `json:"dungeon_clock,omitempty"`
+	Paused         bool               `json:"paused,omitempty"`
+	Ghost          bool               `json:"ghost,omitempty"`
 	Item           ItemKind           `json:"item,omitempty"`
+	DropID         uint64             `json:"drop_id,omitempty"`
+	HotbarSlot     int                `json:"hotbar_slot,omitempty"`
 	Combat         *DungeonCombat     `json:"combat,omitempty"`
 	Attack         *DungeonAttack     `json:"attack,omitempty"`
 	Projectile     *DungeonProjectile `json:"projectile,omitempty"`
@@ -59,6 +64,7 @@ type PlayerState struct {
 	Seq            uint64  `json:"seq,omitempty"`
 	ServerTime     int64   `json:"server_time,omitempty"`
 	Moving         bool    `json:"moving,omitempty"`
+	Ghost          bool    `json:"ghost,omitempty"`
 	AnimationStart int64   `json:"animation_start,omitempty"`
 }
 

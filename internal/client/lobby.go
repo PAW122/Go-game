@@ -124,6 +124,9 @@ func (g *game) stations() []station {
 }
 
 func (g *game) nearbyStation() int {
+	if g.dungeonPlayerDown() {
+		return -1
+	}
 	radius := 36
 	if g.dungeonFloor != nil {
 		// Leave room for the interval between position updates to the server.
@@ -141,6 +144,9 @@ func (g *game) nearbyStation() int {
 }
 
 func (g *game) interact() bool {
+	if g.dungeonPlayerDown() {
+		return false
+	}
 	if g.interactDungeonFeature() {
 		return true
 	}

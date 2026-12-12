@@ -78,6 +78,7 @@ func (h *onlineHub) advanceDungeonSpells(room *onlineRoom, now time.Time) bool {
 
 func (r *onlineRoom) healDungeonAllies(caster int) bool {
 	healer := r.combat.enemies[caster]
+	healAmount := r.dungeon.EnemyPower(dungeonHealAmount)
 	healed := false
 	for index, enemy := range r.combat.enemies {
 		hp := r.combat.enemyHP[index]
@@ -88,9 +89,9 @@ func (r *onlineRoom) healDungeonAllies(caster int) bool {
 		if dx*dx+dy*dy > protocol.DungeonHealRadius*protocol.DungeonHealRadius {
 			continue
 		}
-		maxHP := protocol.EnemyMaxHP(r.dungeon.Enemies[index].Kind)
+		maxHP := r.dungeon.EnemyMaxHP(r.dungeon.Enemies[index].Kind)
 		if hp < maxHP {
-			r.combat.enemyHP[index] = min(maxHP, hp+dungeonHealAmount)
+			r.combat.enemyHP[index] = min(maxHP, hp+healAmount)
 			healed = true
 		}
 	}
@@ -123,6 +124,7 @@ func (h *onlineHub) advanceDungeonSpellEffects(room *onlineRoom, now time.Time) 
 }
 
 func (h *onlineHub) landDungeonMeteor(room *onlineRoom, effect dungeonSpellEffect, now time.Time) {
+	damage := room.dungeon.EnemyPower(dungeonMeteorDamage)
 	for _, player := range room.members {
 		target, active := activeDungeonEnemyTarget(player)
 		if !active || !room.dungeonTargetInRoom(effect.home, target.position) {
@@ -130,7 +132,7 @@ func (h *onlineHub) landDungeonMeteor(room *onlineRoom, effect dungeonSpellEffec
 		}
 		dx, dy := target.position.x-float64(effect.spell.X), target.position.y-float64(effect.spell.Y)
 		if dx*dx+dy*dy <= protocol.DungeonMeteorRadius*protocol.DungeonMeteorRadius {
-			player.combat.damage(dungeonMeteorDamage, now)
+			player.combat.damage(damage, now)
 			h.stopDefeatedDungeonPlayer(player, now)
 		}
 	}

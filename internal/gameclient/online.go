@@ -62,6 +62,7 @@ type OnlineSnapshot struct {
 	Status, CommandError        string
 	CommandErrorVersion         uint64
 	MusicEpoch, ServerNow       int64
+	DungeonClock                protocol.DungeonClock
 	RTT                         time.Duration
 	Self                        protocol.PlayerState
 	DungeonCorrection           protocol.PlayerState
@@ -155,6 +156,7 @@ func (o *Online) Snapshot() OnlineSnapshot {
 		combat.EnemyHP = slices.Clone(combat.EnemyHP)
 		combat.EnemyPositions = slices.Clone(combat.EnemyPositions)
 		combat.CoinDrops = slices.Clone(combat.CoinDrops)
+		combat.ItemDrops = slices.Clone(combat.ItemDrops)
 		combat.Spells = slices.Clone(combat.Spells)
 		for i := range combat.CoinDrops {
 			coin := &combat.CoinDrops[i]
@@ -170,7 +172,8 @@ func (o *Online) Snapshot() OnlineSnapshot {
 		snapshot.Combat = &combat
 		snapshot.EnemyPositions = o.displayDungeonEnemies(combat.EnemyPositions, now)
 	}
-	cutoff := snapshot.ServerNow - attackRetention.Milliseconds()
+	dungeonNow := snapshot.DungeonClock.Time(snapshot.ServerNow)
+	cutoff := dungeonNow - attackRetention.Milliseconds()
 	o.state.Attacks = slices.DeleteFunc(o.state.Attacks, func(attack protocol.DungeonAttack) bool {
 		return attack.ServerTime < cutoff
 	})
@@ -179,7 +182,7 @@ func (o *Online) Snapshot() OnlineSnapshot {
 		snapshot.Attacks[index].Sweep = slices.Clone(snapshot.Attacks[index].Sweep)
 	}
 	o.state.Projectiles = slices.DeleteFunc(o.state.Projectiles, func(projectile protocol.DungeonProjectile) bool {
-		return snapshot.ServerNow-projectile.ServerTime >= projectile.FlightMillis
+		return dungeonNow-projectile.ServerTime >= projectile.FlightMillis
 	})
 	snapshot.Projectiles = slices.Clone(o.state.Projectiles)
 	o.state.Impacts = slices.DeleteFunc(o.state.Impacts, func(impact protocol.DungeonImpact) bool {
@@ -252,8 +255,19 @@ func (o *Online) NextDungeon() bool {
 	return o.queue(protocol.Message{Action: "dungeon_next"})
 }
 
+func (o *Online) SetDungeonPaused(paused bool) bool {
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonPause, Paused: paused})
+}
+
 func (o *Online) OpenDungeonChest() bool {
 	return o.queue(protocol.Message{Action: protocol.ActionDungeonOpenChest})
+}
+
+func (o *Online) PickupDungeonItem(dropID uint64, slot int) bool {
+	if dropID == 0 || slot < 0 || slot >= len(protocol.DungeonLoadout()) {
+		return false
+	}
+	return o.queue(protocol.Message{Action: protocol.ActionDungeonPickup, DropID: dropID, HotbarSlot: slot})
 }
 
 func (o *Online) BuyDungeonItem(item protocol.ItemKind) bool {
@@ -308,12 +322,12 @@ func (o *Online) queue(message protocol.Message) bool {
 			return false
 		}
 		message.Room, message.World = o.state.Room, o.state.World
-	case "dungeon_next":
+	case "dungeon_next", protocol.ActionDungeonPause:
 		if !o.roomReceived || o.state.Room == "" || o.state.Dungeon == nil {
 			return false
 		}
 		message.Room, message.World = o.state.Room, o.state.World
-	case protocol.ActionDungeonUse, protocol.ActionDungeonOpenChest, protocol.ActionDungeonBuy,
+	case protocol.ActionDungeonUse, protocol.ActionDungeonOpenChest, protocol.ActionDungeonBuy, protocol.ActionDungeonPickup,
 		protocol.ActionDungeonBowDraw, protocol.ActionDungeonBowCancel:
 		if !o.roomReceived || o.state.Combat == nil || o.state.Combat.Vitals.HP == 0 ||
 			(!o.hasPosition && message.Action != protocol.ActionDungeonBowDraw && message.Action != protocol.ActionDungeonBowCancel) {
@@ -411,6 +425,7 @@ func (o *Online) disconnected(status string, retry, versionMismatch bool) {
 	if !retry {
 		o.state.Room, o.state.Host, o.state.World = "", "", ""
 		o.state.MusicEpoch = 0
+		o.state.DungeonClock = protocol.DungeonClock{}
 		o.state.Dungeon = nil
 		o.state.Combat = nil
 	}
@@ -526,6 +541,13 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 		o.state.Presence = message.Players
 	case "room":
 		o.updateRoom(message, now)
+	case protocol.ActionDungeonPause:
+		if o.currentDungeon(message.Room, message.World) && message.DungeonClock != nil {
+			o.state.DungeonClock = *message.DungeonClock
+			if message.DungeonClock.PausedAt != 0 {
+				o.enemyBlends, o.coinBlends = nil, nil
+			}
+		}
 	case protocol.ActionDungeonCombat:
 		if o.currentDungeon(message.Room, message.World) && message.Combat.Valid(o.state.Dungeon) {
 			o.updateDungeonCombat(message.Combat, now, false)
@@ -557,7 +579,7 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 				Direction: message.Direction, PlayerFrame: message.PlayerFrame,
 				PlayerSrcX: message.PlayerSrcX, PlayerSrcY: message.PlayerSrcY,
 				Seq: message.Seq, ServerTime: message.ServerTime,
-				Moving: message.Moving, AnimationStart: message.AnimationStart,
+				Moving: message.Moving, Ghost: message.Ghost, AnimationStart: message.AnimationStart,
 			}, now)
 		}
 	case "animation":
@@ -670,6 +692,10 @@ func (o *Online) updateRoom(message protocol.Message, now time.Time) {
 	o.roomReceived = true
 	o.state.Room, o.state.Host, o.state.World = message.Room, message.Host, message.World
 	o.state.Dungeon = floor
+	o.state.DungeonClock = protocol.DungeonClock{}
+	if floor != nil && message.DungeonClock != nil {
+		o.state.DungeonClock = *message.DungeonClock
+	}
 	o.state.MusicEpoch = message.MusicEpoch
 	o.state.RoomMembers = message.Players
 

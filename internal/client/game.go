@@ -79,6 +79,8 @@ type game struct {
 	dungeonMap            dungeonMinimap
 	dungeonMapMode        minimapMode
 	dungeonShopOpen       bool
+	dungeonPauseRetry     time.Time
+	dungeonPauseRequest   bool
 	hotbarSlot            int
 	nextItemUse           time.Time
 	bowDrawStarted        time.Time
@@ -150,7 +152,7 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	g.bindings = initial.bindings
 	g.settings = types.Settings{
 		AudioVolume: initial.volume, MusicDisabled: noMusic, ItemListMaxSlots: 64, ShowFPS: initial.showFPS,
-		ShowEnemyPaths: initial.showEnemyPaths,
+		ShowEnemyPaths: initial.showEnemyPaths, ShowEnemyLevels: initial.showEnemyLevels,
 	}
 	g.playerSrc = rl.NewRectangle(0, 0, frameSize, frameSize)
 	g.playerDest = rl.NewRectangle(0, 0, 100, 100)
@@ -167,17 +169,20 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	for !g.quit && !rl.WindowShouldClose() {
 		g.pollOnline()
 		g.input()
+		g.syncDungeonPause()
 		if g.zone == protocol.WorldPractice && !g.pause.IsOpen() && !g.inventoryOpen && !g.lobbyMenu.IsOpen() && !g.chatOpen {
 			mouseinteraction.UseItem(rl.IsMouseButtonPressed(rl.MouseButtonLeft), rl.IsMouseButtonPressed(rl.MouseButtonRight))
 		}
-		g.update()
+		if !g.soloPaused() {
+			g.update()
+		}
 		g.updateMusic()
 		g.publishPosition()
 		g.render(g.onlineState.Players)
 	}
 	current := preferences{
 		bindings: g.bindings, volume: g.settings.AudioVolume, showFPS: g.settings.ShowFPS,
-		showEnemyPaths: g.settings.ShowEnemyPaths,
+		showEnemyPaths: g.settings.ShowEnemyPaths, showEnemyLevels: g.settings.ShowEnemyLevels,
 	}
 	if configPath != "" && current != initial {
 		if err := current.save(configPath); err != nil {
@@ -212,7 +217,11 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 	g.buttons = g.buttons[:0]
 	var minimapBottom int32
 	if g.pause.IsOpen() {
-		g.pause.Draw(g.book, &g.bindings, &g.settings, &g.buttons, func() { g.quit = true })
+		var leave func()
+		if g.dungeonPlayerDown() {
+			leave = g.leaveDungeonAsGhost
+		}
+		g.pause.Draw(g.book, &g.bindings, &g.settings, &g.buttons, g.soloPaused(), func() { g.quit = true }, leave)
 	} else if g.inventoryOpen {
 		g.inventory.Draw(g.book, &g.buttons, &g.settings, &g.joinMenu)
 	} else if g.lobbyMenu.IsOpen() {
@@ -221,7 +230,11 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 		g.drawStationLabels()
 		g.drawDungeonLevel()
 		minimapBottom = g.drawDungeonMinimap()
-		if g.dungeonFloor != nil {
+		if g.dungeonPlayerDown() {
+			if !g.chatOpen {
+				g.drawDungeonGhostNotice()
+			}
+		} else if g.dungeonFloor != nil {
 			g.drawCombatHUD()
 			g.drawDungeonFeaturePrompt()
 			if g.dungeonShopOpen {
@@ -231,9 +244,6 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 			g.drawCombatVitals()
 		}
 		g.drawChat(remotePlayers)
-		if g.dungeonPlayerDown() && !g.chatOpen {
-			drawGameNotice("You are down. [E] Return to lobby", int32(rl.GetScreenHeight())/2+68)
-		}
 	}
 	g.handleButtons()
 	g.drawOnlineNotice()

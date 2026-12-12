@@ -156,3 +156,7 @@ func (floor *DungeonFloor) Walkable(tile Tile) bool {
 		tile.Row >= 0 && tile.Row < floor.Height &&
 		floor.Tiles[tile.Row*floor.Width+tile.Column] == '.'
 }
+
+func (floor *DungeonFloor) ContainsPosition(x, y float32) bool {
+	return x >= 0 && y >= 0 && x < float32(floor.Width*TileSize) && y < float32(floor.Height*TileSize)
+}

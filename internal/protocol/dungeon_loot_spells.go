@@ -2,13 +2,28 @@ package protocol
 
 import "time"
 
-const MaxDungeonCoins = 4 * MaxDungeonEnemies
+const (
+	DungeonChestCoins           = 8
+	MaxDungeonCoins             = 4*MaxDungeonEnemies + DungeonChestCoins
+	MaxDungeonItemDrops         = 32
+	DungeonPickupRange          = 24
+	DungeonItemDropFlightMillis = 280
+)
 
 type DungeonCoin struct {
 	ID    uint32  `json:"id"`
 	X     float32 `json:"x"`
 	Y     float32 `json:"y"`
 	Value int     `json:"value"`
+}
+
+type DungeonItemDrop struct {
+	ID       uint64   `json:"id"`
+	Item     ItemKind `json:"item"`
+	Quantity int      `json:"quantity"`
+	X        float32  `json:"x"`
+	Y        float32  `json:"y"`
+	ChestAt  int64    `json:"chest_at,omitempty"` // Unix milliseconds at which the chest opened.
 }
 
 const (
@@ -40,10 +55,11 @@ func IsDungeonMage(kind string) bool {
 }
 
 func (combat *DungeonCombat) validDropsAndSpells(floor *DungeonFloor) bool {
-	if combat.Coins < 0 || len(combat.CoinDrops) > MaxDungeonCoins || len(combat.Spells) > maxDungeonSpells {
+	if combat.Coins < 0 || len(combat.CoinDrops) > MaxDungeonCoins ||
+		len(combat.ItemDrops) > MaxDungeonItemDrops || len(combat.Spells) > maxDungeonSpells {
 		return false
 	}
-	if len(combat.CoinDrops) == 0 && len(combat.Spells) == 0 {
+	if len(combat.CoinDrops) == 0 && len(combat.ItemDrops) == 0 && len(combat.Spells) == 0 {
 		return true
 	}
 	if floor.Width < 1 || floor.Height < 1 || floor.Width > MaxDungeonSide ||
@@ -57,6 +73,18 @@ func (combat *DungeonCombat) validDropsAndSpells(floor *DungeonFloor) bool {
 			return false
 		}
 		seen[coin.ID] = true
+	}
+	seenItems := make(map[uint64]bool, len(combat.ItemDrops))
+	for _, drop := range combat.ItemDrops {
+		if drop.ID == 0 || seenItems[drop.ID] || drop.Quantity < 1 ||
+			!dungeonWalkablePoint(floor, drop.X, drop.Y) || drop.ChestAt < 0 ||
+			(drop.ChestAt > 0 && !combat.ChestOpened) {
+			return false
+		}
+		if _, weapon := Weapon(drop.Item); drop.Item != ItemHealingPotion && (!weapon || drop.Quantity != 1) {
+			return false
+		}
+		seenItems[drop.ID] = true
 	}
 	for _, spell := range combat.Spells {
 		if (spell.Kind != SpellHeal && spell.Kind != SpellMeteor) || spell.At <= 0 ||

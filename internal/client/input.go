@@ -19,11 +19,11 @@ func (g *game) input() {
 	}
 	g.movement = rl.Vector2{}
 	g.moving = false
-	if g.dungeonShopOpen {
+	escape := rl.IsKeyPressed(rl.KeyEscape)
+	if g.dungeonShopOpen && !escape {
 		g.handleDungeonShop()
 		return
 	}
-	escape := rl.IsKeyPressed(rl.KeyEscape)
 	for key := rl.GetKeyPressed(); key != rl.KeyNull; key = rl.GetKeyPressed() {
 		if !escape && g.pause.Capturing() {
 			g.pause.HandleKey(key, &g.bindings)
@@ -37,6 +37,7 @@ func (g *game) input() {
 		} else if g.lobbyMenu.IsOpen() {
 			g.lobbyMenu.Close()
 		} else {
+			g.dungeonShopOpen = false
 			g.closeInventory()
 			g.pause.Open()
 		}
@@ -76,46 +77,28 @@ func (g *game) input() {
 		}
 		return
 	}
+	if g.onlineState.DungeonClock.PausedAt != 0 {
+		return
+	}
 
 	if g.dungeonFloor != nil {
 		if rl.IsKeyPressed(g.bindings.Key(controls.ToggleMinimap)) {
 			g.dungeonMapMode = (g.dungeonMapMode + 1) % minimapModeCount
 		}
-		if g.dungeonPlayerDown() {
-			if rl.IsKeyPressed(rl.KeyE) && g.online != nil {
-				g.online.Leave()
-			}
+	}
+	if !g.dungeonPlayerDown() {
+		if g.dungeonFloor != nil {
+			g.selectDungeonHotbar()
+		}
+		if rl.IsKeyPressed(rl.KeyE) && g.interact() {
 			return
 		}
-		g.selectDungeonHotbar()
+		if g.dungeonFloor != nil {
+			handlingDungeonItems = true
+			g.useDungeonHotbarItem()
+		}
 	}
-	if rl.IsKeyPressed(rl.KeyE) && g.interact() {
-		return
-	}
-	if g.dungeonFloor != nil {
-		handlingDungeonItems = true
-		g.useDungeonHotbarItem()
-	}
-	if g.bindings.Down(controls.MoveUp) {
-		g.movement.Y -= playerSpeed
-		g.direction = 1
-		g.moving = true
-	}
-	if g.bindings.Down(controls.MoveDown) {
-		g.movement.Y += playerSpeed
-		g.direction = 0
-		g.moving = true
-	}
-	if g.bindings.Down(controls.MoveLeft) {
-		g.movement.X -= playerSpeed
-		g.direction = 2
-		g.moving = true
-	}
-	if g.bindings.Down(controls.MoveRight) {
-		g.movement.X += playerSpeed
-		g.direction = 3
-		g.moving = true
-	}
+	g.readMovement()
 	if rl.IsKeyPressed(g.bindings.Key(controls.ToggleMusic)) && g.settings.MusicStream != nil {
 		g.musicPaused = !g.musicPaused
 		if g.musicPaused {
@@ -124,6 +107,33 @@ func (g *game) input() {
 			rl.ResumeMusicStream(g.music)
 			g.musicCheck = time.Time{}
 		}
+	}
+}
+
+func (g *game) readMovement() {
+	speed := float32(playerSpeed)
+	if g.dungeonPlayerDown() {
+		speed = 240
+	}
+	if g.bindings.Down(controls.MoveUp) {
+		g.movement.Y -= speed
+		g.direction = 1
+		g.moving = true
+	}
+	if g.bindings.Down(controls.MoveDown) {
+		g.movement.Y += speed
+		g.direction = 0
+		g.moving = true
+	}
+	if g.bindings.Down(controls.MoveLeft) {
+		g.movement.X -= speed
+		g.direction = 2
+		g.moving = true
+	}
+	if g.bindings.Down(controls.MoveRight) {
+		g.movement.X += speed
+		g.direction = 3
+		g.moving = true
 	}
 }
 

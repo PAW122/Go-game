@@ -11,7 +11,7 @@ go run . -no-music
 go run . -editor
 ```
 
-Domyślnie poruszasz się klawiszami WASD lub strzałkami. `Q` otwiera ekwipunek, a `P` pauzuje lub wznawia muzykę lokalnie. Pod `Esc` → **Settings** zmienisz klawisze i głośność. W zakładce **UI** możesz zaznaczyć **Show FPS**. Gra zapisuje ustawienia przy wyjściu, na Windows w `%APPDATA%\Go-game\settings.json`.
+Domyślnie poruszasz się klawiszami WASD lub strzałkami. `Q` otwiera ekwipunek, a `P` pauzuje lub wznawia muzykę lokalnie. `Esc` otwiera menu i pauzuje grę w sesji jednoosobowej. W drużynie rozgrywka toczy się dalej, gdy masz otwarte menu. Pod **Settings** zmienisz klawisze i głośność. W zakładce **UI** możesz zaznaczyć **Show FPS**. Gra zapisuje ustawienia przy wyjściu, na Windows w `%APPDATA%\Go-game\settings.json`.
 
 Flaga `-no-music` wyłącza muzykę na czas danego uruchomienia. Działa również z `-join` i w skrypcie `scripts\multiplayer.bat -no-music`.
 
@@ -31,11 +31,11 @@ Serwer losuje seed dla każdego piętra i generuje mapę 96×96 kafelków. Na ni
 
 Minimapa w lewym górnym rogu odsłania sale po wejściu, a korytarze w miarę przechodzenia. Klawisz `M` przełącza kolejno widok zwykły, półprzezroczysty i ukryty. Każdy gracz odkrywa mapę osobno, a po pokonaniu ostatniego przeciwnika minimapa odsłania całe piętro i wyjście wszystkim graczom. Nowe piętro zaczyna się z własną mapą.
 
-Serwer dobiera liczbę przeciwników do wielkości drużyny i numeru piętra, do 128 przeciwników na mapie. Przeciwnicy zaczynają w głębi sal bojowych. Wszyscy gracze w sesji dostają ten sam układ i pozycje przeciwników. Przy portalu **Next floor** naciśnij `E`, aby przejść na kolejne piętro. We wspólnej sesji portal otwiera host. Aby wrócić na wyspę, wybierz **Leave lobby** w zakładce Multiplayer.
+Serwer dobiera liczbę przeciwników do wielkości drużyny i numeru piętra, do 128 przeciwników na mapie. Każde kolejne piętro dodaje przeciwnikom 20% bazowego HP i 10% bazowych obrażeń oraz siły leczenia. Prędkość ruchu rośnie o 3% wartości bazowej na piętro, maksymalnie o 30%. Przeciwnicy zaczynają w głębi sal bojowych. Wszyscy gracze w sesji dostają ten sam układ i pozycje przeciwników. Przy portalu **Next floor** naciśnij `E`, aby przejść na kolejne piętro. We wspólnej sesji portal otwiera host, a po jego śmierci może go otworzyć każdy żywy członek drużyny. Aby wrócić na wyspę, wybierz **Leave lobby** w zakładce Multiplayer.
 
 W pomieszczeniach pojawiają się proste ścianki ze skrzynek, narożniki w kształcie litery L i prostokątne osłony. Można je rozbić bronią białą albo pociskami. Całe skrzynki blokują przejście, strzały i pole widzenia przeciwników.
 
-Przeciwnik wykrywa widocznego gracza z odległości do 16 kafelków po wejściu gracza do jego sali. Po utracie gracza z oczu sprawdza jego ostatnią zapamiętaną pozycję, a potem patroluje swoją salę. W `Esc` → **Settings** → **UI** możesz włączyć **Show enemy paths**, aby zobaczyć trasy używane przez przeciwników.
+Przeciwnik wykrywa widocznego gracza z odległości do 16 kafelków po wejściu gracza do jego sali. Po utracie gracza z oczu sprawdza jego ostatnią zapamiętaną pozycję, a potem patroluje swoją salę. W `Esc` → **Settings** → **UI** włącz **Show enemy paths**, aby zobaczyć trasy przeciwników, lub **Show enemy levels**, aby wyświetlić poziomy nad ich paskami życia.
 
 Drzwi sali z przeciwnikami zamykają się po wejściu gracza i otwierają po pokonaniu jej załogi. Aby użyć portalu, drużyna musi oczyścić co najmniej jedną salę i dokończyć aktywne walki.
 
@@ -43,9 +43,11 @@ Drzwi sali z przeciwnikami zamykają się po wejściu gracza i otwierają po pok
 
 Pistoleciarz oddaje pojedyncze, powolne strzały. Mag leczący przywraca życie pobliskim przeciwnikom. Mag meteorytów oznacza miejsce trafienia na ziemi, a po chwili meteoryt uderza i wybucha.
 
-Pokonani przeciwnicy upuszczają od dwóch do czterech monet. Podejdź do nich, a polecą w stronę najbliższego żywego gracza. Saldo widać nad paskami HP i armora. Zebrane monety przechodzą na kolejne piętra tej samej wyprawy.
+Pokonani przeciwnicy upuszczają od dwóch do czterech monet. Monety lecą do najbliższego żywego gracza w promieniu czterech kafelków, jeśli nic ich od niego nie odgradza. Saldo widać nad paskami HP i armora. Zebrane monety przechodzą na kolejne piętra tej samej wyprawy.
 
-Niektóre piętra mają komnatę z handlarzem lub skrzynią. Podejdź i naciśnij `E`. U handlarza kupisz miksturę za 10 monet, włócznię za 25 lub kuszę za 32. Włócznia zastępuje miecz w slocie `2`, kusza zastępuje łuk w slocie `3`, a zakupy przechodzą na kolejne piętra tej samej wyprawy. Zwykła skrzynia daje 8 monet i miksturę. Każda skrzynia ma 5% szans na mimika, który ruszy w pościg po jej otwarciu i może opuścić komnatę.
+Na niektórych piętrach spotkasz handlarza przy straganie. Podejdź do niego i naciśnij `E`. Mikstura kosztuje 10 monet, włócznia 25, a kusza 32. Włócznia trafia do slotu `2`, kusza do slotu `3`, a poprzedni przedmiot z tego slotu ląduje przy straganie.
+
+Zwykła skrzynia po otwarciu wyrzuca na ziemię 8 monet, miksturę i losową broń. Podejdź do przedmiotu, wybierz slot i naciśnij `E`, aby wymienić wyposażenie tego slotu na znalezisko. Poprzedni przedmiot zostaje na ziemi. Mikstury łączą się w jeden stos. Każda skrzynia ma 5% szans na mimika, który ruszy w pościg po jej otwarciu i może opuścić komnatę.
 
 W wybranych salach walka ma dwie lub trzy fale. Po pokonaniu grupy pojawia się następna, a drzwi otwierają się po ostatniej fali. Numer fali jest widoczny podczas walki.
 
@@ -55,7 +57,7 @@ Siekiera ma zasięg 52 pikseli i szerszy zamach. Miecz sięga 60 pikseli. Podśw
 
 Łuk wypuszcza strzałę po puszczeniu lewego przycisku myszy. Obrażenia rosną od 10 przy natychmiastowym strzale do 28 po pełnym napięciu w 0,8 sekundy. Wskaźnik przy postaci pokazuje napięcie. Strzały oraz pociski z pistoletu i karabinu mają czas lotu, a ściany je zatrzymują.
 
-Rozpoczynasz wyprawę ze 100 HP, 25 armora i trzema miksturami. Armor przyjmuje obrażenia jako pierwszy i po 3 sekundach bez trafienia odnawia się po 5 punktów na sekundę. Mikstura przywraca do 35 HP. HP oraz zapas mikstur przechodzą na kolejne piętra. Po utracie całego HP klawisz `E` pozwala wrócić na wyspę.
+Rozpoczynasz wyprawę ze 100 HP, 25 armora i trzema miksturami. Armor przyjmuje obrażenia jako pierwszy i po 3 sekundach bez trafienia odnawia się po 5 punktów na sekundę. Mikstura przywraca do 35 HP. HP, wyposażenie i zapas mikstur przechodzą na kolejne piętra. Po śmierci latasz jako duch przez ściany, skrzynki i drzwi. Możesz oglądać loch i pozostałych przeciwników. Walka i interakcje z obiektami są dostępne dla żywych graczy. Wybierz `Esc` → **Return to Lobby**, aby wrócić na wyspę.
 
 ## Multiplayer
 

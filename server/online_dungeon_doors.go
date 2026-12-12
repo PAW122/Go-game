@@ -112,7 +112,7 @@ func (r *onlineRoom) refreshDungeonDoors() bool {
 			for _, index := range encounter.enemies {
 				spawn := r.dungeon.Enemies[index]
 				if spawn.Wave == next {
-					r.combat.enemyHP[index] = protocol.EnemyMaxHP(spawn.Kind)
+					r.combat.enemyHP[index] = r.dungeon.EnemyMaxHP(spawn.Kind)
 				}
 			}
 			doors.waves[encounter.room]++

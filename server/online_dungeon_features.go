@@ -47,14 +47,15 @@ func (h *onlineHub) buyDungeonItem(player *onlinePlayer, message protocol.Messag
 	if price <= 0 {
 		return
 	}
-	if _, nearby := player.dungeonFeatureInReach(message, protocol.FeatureShop); !nearby {
+	tile, nearby := player.dungeonFeatureInReach(message, protocol.FeatureShop)
+	if !nearby {
 		player.showError("Move closer to the merchant")
 		return
 	}
 	combat := &player.combat
 	loadout := combat.activeLoadout()
 	slot := protocol.ShopLoadoutSlot(message.Item)
-	if slot >= 0 && loadout[slot] == message.Item {
+	if slot >= 0 && combat.ownsItem(message.Item) {
 		player.showError("You already own this weapon")
 		return
 	}
@@ -62,15 +63,50 @@ func (h *onlineHub) buyDungeonItem(player *onlinePlayer, message protocol.Messag
 		player.showError("Not enough coins")
 		return
 	}
+	room := player.room
+	dropItem, dropQuantity := protocol.ItemKind(""), 0
 	if slot >= 0 {
+		dropItem = loadout[slot]
+		switch dropItem {
+		case protocol.ItemHealingPotion:
+			dropQuantity = combat.vitals.Potions
+		case "":
+		default:
+			dropQuantity = 1
+		}
+	} else if !combat.ownsItem(protocol.ItemHealingPotion) {
+		dropItem, dropQuantity = message.Item, 1
+	}
+	groundCapacity := protocol.MaxDungeonItemDrops
+	if _, hasChest := room.dungeon.Feature(protocol.FeatureChest); hasChest && !room.combat.chestOpened {
+		groundCapacity -= 2
+	}
+	if dropQuantity > 0 && len(room.combat.items) >= groundCapacity {
+		player.showError("Pick up an item to make space on the floor")
+		return
+	}
+	if slot >= 0 {
+		if dropItem == protocol.ItemHealingPotion {
+			combat.vitals.Potions = 0
+		}
 		loadout[slot] = message.Item
 		combat.loadout = loadout
 		combat.bowDrawAt = time.Time{}
-	} else {
+	} else if dropQuantity == 0 {
 		combat.vitals.Potions++
 	}
 	combat.coins -= price
-	player.sendCombat(player.room.combat.snapshot(), time.Now())
+	now := time.Now()
+	if dropQuantity > 0 {
+		point := room.dungeonDropPoint(combatTileCenter(tile), 17, 15)
+		room.dropDungeonItem(dropItem, dropQuantity, point, 0)
+		h.broadcastDungeonCombat(room, now)
+		if slot < 0 {
+			player.showError("Your potion is next to the stall")
+		}
+	} else {
+		player.sendCombat(room.combat.snapshot(), now)
+	}
 }
 
 func (h *onlineHub) openDungeonChest(player *onlinePlayer, message protocol.Message) {
@@ -83,13 +119,14 @@ func (h *onlineHub) openDungeonChest(player *onlinePlayer, message protocol.Mess
 	if room.combat.chestOpened {
 		return
 	}
+	now := time.Now()
 	room.combat.chestOpened = true
 	if room.combat.chestMimic {
 		for index, spawn := range room.dungeon.Enemies {
 			if spawn.Kind != protocol.EnemyMimic || spawn.Tile != tile {
 				continue
 			}
-			room.combat.enemyHP[index] = protocol.EnemyMaxHP(protocol.EnemyMimic)
+			room.combat.enemyHP[index] = room.dungeon.EnemyMaxHP(spawn.Kind)
 			enemy := &room.combat.enemies[index]
 			enemy.home = -1
 			enemy.chestOpener = player.id
@@ -99,8 +136,7 @@ func (h *onlineHub) openDungeonChest(player *onlinePlayer, message protocol.Mess
 			break
 		}
 	} else {
-		player.combat.coins += 8
-		player.combat.vitals.Potions++
+		room.dropDungeonChestRewards(tile, room.dungeonTime(now))
 	}
-	h.broadcastDungeonCombat(room, time.Now())
+	h.broadcastDungeonCombat(room, now)
 }

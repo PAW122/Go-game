@@ -84,7 +84,7 @@ func (menu *PauseMenu) openSettings() {
 	menu.draggingVolume = false
 }
 
-func (menu *PauseMenu) Draw(texture rl.Texture2D, bindings *controls.Bindings, settings *types.Settings, buttons *types.ButtonList, quit func()) {
+func (menu *PauseMenu) Draw(texture rl.Texture2D, bindings *controls.Bindings, settings *types.Settings, buttons *types.ButtonList, paused bool, quit, leave func()) {
 	if !menu.IsOpen() {
 		return
 	}
@@ -95,11 +95,18 @@ func (menu *PauseMenu) Draw(texture rl.Texture2D, bindings *controls.Bindings, s
 	right := left
 	right.X += book.Width / 2
 
-	drawPauseHeading("Paused", left)
+	heading := "Menu"
+	if paused {
+		heading = "Paused"
+	}
+	drawPauseHeading(heading, left)
 	drawPauseButton(pauseRow(left, 92), "Continue", menu.page == pauseHome, buttons, menu.Close)
 	drawPauseButton(pauseRow(left, 154), "Settings", menu.page != pauseHome, buttons, menu.openSettings)
 	drawPauseButton(pauseRow(left, 216), "Exit game", false, buttons, quit)
-	rl.DrawText("Esc  Back / resume", int32(left.X), int32(left.Y+305), 18, pauseInk)
+	if leave != nil {
+		drawPauseButton(pauseRow(left, 278), "Return to Lobby", false, buttons, leave)
+	}
+	rl.DrawText("Esc  Back / resume", int32(left.X), int32(left.Y+340), 18, pauseInk)
 
 	switch menu.page {
 	case pauseSettings:

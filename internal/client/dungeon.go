@@ -58,10 +58,6 @@ func (g *game) finishDungeonEntry(status string) {
 }
 
 func (g *game) requestNextDungeonFloor() {
-	if g.onlineState.Host != g.onlineState.ID {
-		g.notify("The host opens the portal to the next floor.")
-		return
-	}
 	if g.online == nil || !g.online.NextDungeon() {
 		g.notify("Waiting for the dungeon server. Try again.")
 	}

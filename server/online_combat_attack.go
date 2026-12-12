@@ -23,7 +23,7 @@ func (h *onlineHub) useDungeonItem(player *onlinePlayer, message protocol.Messag
 		return
 	}
 	room := player.room
-	now := time.Now()
+	now := room.dungeonTime(time.Now())
 	drawAt := player.combat.bowDrawAt
 	player.combat.bowDrawAt = time.Time{}
 	if message.Item == protocol.ItemHealingPotion {
@@ -80,7 +80,7 @@ func (h *onlineHub) useDungeonItem(player *onlinePlayer, message protocol.Messag
 func (p *onlinePlayer) canUseDungeonItem(message protocol.Message) bool {
 	room := p.room
 	return room != nil && room.combat != nil && message.Room == room.id && message.World == room.world &&
-		p.combat.vitals.HP > 0
+		p.combat.vitals.HP > 0 && room.dungeonPausedAt.IsZero()
 }
 
 func (p *onlinePlayer) setDungeonBowDraw(message protocol.Message, now time.Time) {
@@ -121,7 +121,7 @@ func (r *onlineRoom) dungeonContactDamage(position combatPoint) int {
 			damage = attack
 		}
 	}
-	return damage
+	return r.dungeon.EnemyPower(damage)
 }
 
 func (r *onlineRoom) dungeonLineClear(from combatPoint, dx, dy, distance float64) bool {

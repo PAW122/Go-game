@@ -30,7 +30,7 @@ func (g *game) useDungeonBow() {
 	case g.bowDrawStarted.IsZero():
 		return
 	case rl.IsMouseButtonReleased(rl.MouseButtonLeft):
-		now := time.Now()
+		now := time.UnixMilli(g.dungeonClock())
 		aim := rl.GetScreenToWorld2D(rl.GetMousePosition(), g.camera)
 		if now.Before(g.nextItemUse) || !g.online.UseDungeonItem(protocol.ItemBow, aim.X, aim.Y) {
 			g.cancelDungeonBowDraw()
