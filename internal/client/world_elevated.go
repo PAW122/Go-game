@@ -81,10 +81,9 @@ func (g *game) drawMapTile(kind byte, sprite int, point rl.Vector2) {
 	if sprite < 1 || sprite > int(columns*rows) {
 		return
 	}
-	index := int32(sprite - 1)
-	source := rl.NewRectangle(float32(index%columns*size), float32(index/columns*size), float32(size), float32(size))
+	frame := mapTileAtlasFrame(int32(sprite-1), columns, size)
 	destination := rl.NewRectangle(point.X, point.Y, tileSize, tileSize)
-	rl.DrawTexturePro(texture, source, destination, rl.Vector2{}, 0, rl.White)
+	frame.Draw(texture, destination, 0, rl.White)
 }
 
 func drawLobbyDecorationGround(point rl.Vector2, sprite int) float32 {

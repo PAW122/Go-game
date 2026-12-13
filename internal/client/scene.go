@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"time"
 
 	"game/internal/protocol"
 	"game/internal/ui"
@@ -93,9 +94,8 @@ func (g *game) drawStation(object station) {
 		if g.dungeonFloor != nil {
 			now = g.dungeonClock()
 		}
-		frame := float32(now/111%4) * 16
-		source := rl.NewRectangle(256+frame, 144, 16, 16)
-		rl.DrawTexturePro(g.portalEffect, source, rl.NewRectangle(anchor.X-14, y+18, 28, 28), rl.Vector2{}, 0, rl.White)
+		frame, _ := portalIdleClip.FrameAt(time.Duration(max(0, now)) * time.Millisecond)
+		frame.Draw(g.portalEffect, rl.NewRectangle(anchor.X-14, y+18, 28, 28), 0, rl.White)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"game/internal/assetsmanager"
 	"game/internal/controls"
 	"game/internal/gameclient"
 	"game/internal/interactions/mouse"
@@ -17,6 +16,9 @@ import (
 	"game/internal/worldmap"
 	"game/server"
 
+	"github.com/PAW122/Go-game/engine/inspector"
+	"github.com/PAW122/Go-game/engine/loop"
+	"github.com/PAW122/Go-game/engine/sprite"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
@@ -33,7 +35,8 @@ type game struct {
 	lobbyWorld        worldmap.Map
 	practiceWorld     worldmap.Map
 	zone              string
-	assets            *assetsmanager.AssetsManager
+	assets            []sprite.Sprite
+	assetInspector    inspector.Inspector
 	grass             rl.Texture2D
 	chest             rl.Texture2D
 	lobbyTerrain      rl.Texture2D
@@ -54,14 +57,14 @@ type game struct {
 	musicCheck        time.Time
 	chatFont          rl.Font
 
-	playerSrc, playerDest rl.Rectangle
-	moving, wasMoving     bool
-	direction             int
-	movement              rl.Vector2
-	frame                 int
-	animationStart        int64
-	animationDirection    int
-	camera                rl.Camera2D
+	playerDest         rl.Rectangle
+	moving, wasMoving  bool
+	direction          int
+	movement           rl.Vector2
+	frame              int
+	animationStart     int64
+	animationDirection int
+	camera             rl.Camera2D
 
 	inventoryOpen         bool
 	inventory             ui.Inventory
@@ -154,7 +157,6 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	}
 	defer rl.CloseWindow()
 	rl.SetExitKey(0)
-	rl.SetTargetFPS(60)
 
 	initial, err := readPreferences(configPath)
 	if err != nil {
@@ -165,7 +167,6 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 		AudioVolume: initial.volume, MusicDisabled: noMusic, ItemListMaxSlots: 64, ShowFPS: initial.showFPS,
 		ShowEnemyPaths: initial.showEnemyPaths, ShowEnemyLevels: initial.showEnemyLevels,
 	}
-	g.playerSrc = rl.NewRectangle(0, 0, frameSize, frameSize)
 	g.playerDest = rl.NewRectangle(0, 0, 100, 100)
 	g.camera = rl.NewCamera2D(rl.NewVector2(screenWidth/2, screenHeight/2), rl.Vector2{}, 0, 1.5)
 	g.enterWorld(protocol.WorldLobby)
@@ -177,21 +178,7 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	g.loadChatFont()
 	defer g.unloadChatFont()
 
-	for !g.quit && !rl.WindowShouldClose() {
-		g.pollOnline()
-		g.syncHotbarCooldown()
-		g.input()
-		g.syncDungeonPause()
-		if g.zone == protocol.WorldPractice && !g.pause.IsOpen() && !g.inventoryOpen && !g.lobbyMenu.IsOpen() && !g.chatOpen {
-			mouseinteraction.UseItem(rl.IsMouseButtonPressed(rl.MouseButtonLeft), rl.IsMouseButtonPressed(rl.MouseButtonRight))
-		}
-		if !g.soloPaused() {
-			g.update()
-		}
-		g.updateMusic()
-		g.publishPosition()
-		g.render(g.onlineState.Players)
-	}
+	loop.Run(loop.DefaultFPS, g.tick, g.render)
 	current := preferences{
 		bindings: g.bindings, volume: g.settings.AudioVolume, showFPS: g.settings.ShowFPS,
 		showEnemyPaths: g.settings.ShowEnemyPaths, showEnemyLevels: g.settings.ShowEnemyLevels,
@@ -204,6 +191,26 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	return nil
 }
 
+func (g *game) tick(frame loop.Frame) bool {
+	if g.quit {
+		return false
+	}
+	g.pollOnline()
+	g.syncHotbarCooldown()
+	g.input()
+	g.syncDungeonPause()
+	if g.zone == protocol.WorldPractice && !g.assetInspector.IsOpen() &&
+		!g.pause.IsOpen() && !g.inventoryOpen && !g.lobbyMenu.IsOpen() && !g.chatOpen {
+		mouseinteraction.UseItem(rl.IsMouseButtonPressed(rl.MouseButtonLeft), rl.IsMouseButtonPressed(rl.MouseButtonRight))
+	}
+	if !g.soloPaused() {
+		g.update(float32(frame.Delta.Seconds()))
+	}
+	g.updateMusic()
+	g.publishPosition()
+	return true
+}
+
 func (g *game) position() protocol.PlayerState {
 	return protocol.PlayerState{
 		X:         g.playerDest.X,
@@ -214,8 +221,16 @@ func (g *game) position() protocol.PlayerState {
 	}
 }
 
-func (g *game) render(remotePlayers []protocol.PlayerState) {
-	rl.BeginDrawing()
+func (g *game) render(frame loop.Frame) {
+	if g.assetInspector.IsOpen() {
+		g.buttons = g.buttons[:0]
+		if rl.IsCursorHidden() {
+			rl.ShowCursor()
+		}
+		g.assetInspector.Draw(g.assets, frame.Now, "F8/Esc  Close")
+		return
+	}
+	remotePlayers := g.onlineState.Players
 	background := rl.NewColor(147, 211, 196, 255)
 	if g.zone == protocol.WorldLobby {
 		background = rl.NewColor(24, 55, 74, 255)
@@ -269,7 +284,6 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 		rl.DrawFPS(17, fpsY+6)
 	}
 	g.drawGameplayCursor()
-	rl.EndDrawing()
 }
 
 func (g *game) handleButtons() {

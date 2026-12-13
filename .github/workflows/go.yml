@@ -10,13 +10,20 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    strategy:
+      matrix:
+        module: ['.', 'engine']
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
     env:
       CGO_ENABLED: '0'
+      GOWORK: 'off'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v4
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.module }}/go.mod
       - name: Make raylib available to test binaries
         run: Add-Content -Path $env:GITHUB_PATH -Value $env:GITHUB_WORKSPACE
       - run: go build ./...

@@ -3,7 +3,7 @@ package client
 import "time"
 
 func (g *game) soloPaused() bool {
-	return g.pause.IsOpen() && (g.onlineState.Room == "" || len(g.onlineState.RoomMembers) == 1)
+	return (g.pause.IsOpen() || g.assetInspector.IsOpen()) && (g.onlineState.Room == "" || len(g.onlineState.RoomMembers) == 1)
 }
 
 func (g *game) syncDungeonPause() {

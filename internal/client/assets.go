@@ -3,69 +3,52 @@ package client
 import (
 	"fmt"
 
-	"game/internal/assetsmanager"
+	"game/internal/protocol"
 
+	"github.com/PAW122/Go-game/engine/sprite"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
+type gameTexture struct {
+	name, path string
+	texture    *rl.Texture2D
+}
+
+func (g *game) assetTextures() []gameTexture {
+	return []gameTexture{
+		{"Player", "assets/Characters/Basic Charakter Spritesheet.png", &g.playerTexture},
+		{"Combat items", "assets/dungeon/items.png", &g.combatItemTexture},
+		{"Slime", "assets/dungeon/enemies/slime.png", &g.slimeTexture},
+		{"Skeleton and variants", "assets/dungeon/enemies/skeleton.png", &g.skeletonTexture},
+		{"Portal animation", "assets/lobby/puny-dungeon.png", &g.portalEffect},
+		{"Grass tiles", "assets/Tilesets/Grass.png", &g.grass},
+		{"Lobby terrain", "assets/lobby/terrain.png", &g.lobbyTerrain},
+		{"Chest tiles", "assets/Objects/Chest.png", &g.chest},
+		{"Portal", "assets/lobby/portal.png", &g.portal},
+		{"Mailbox", "assets/lobby/mailbox.png", &g.mailbox},
+		{"Doors", "assets/lobby/doors.png", &g.inviteDoor},
+		{"Book interface", "assets/Pixel_Paper_v1.0/2 Spritesheet/1_v2.png", &g.book},
+		{"Heart", "assets/Objects/hart.png", &g.heart},
+		{"Basic tools", "assets/Objects/Basic_tools_and_meterials.png", &g.tools},
+	}
+}
+
 func (g *game) loadAssets() error {
-	for _, item := range []struct {
-		path    string
-		texture *rl.Texture2D
-	}{
-		{"assets/Tilesets/Grass.png", &g.grass},
-		{"assets/Objects/Chest.png", &g.chest},
-		{"assets/lobby/terrain.png", &g.lobbyTerrain},
-		{"assets/lobby/portal.png", &g.portal},
-		{"assets/lobby/puny-dungeon.png", &g.portalEffect},
-		{"assets/lobby/mailbox.png", &g.mailbox},
-		{"assets/lobby/doors.png", &g.inviteDoor},
-		{"assets/Characters/Basic Charakter Spritesheet.png", &g.playerTexture},
-		{"assets/dungeon/enemies/slime.png", &g.slimeTexture},
-		{"assets/dungeon/enemies/skeleton.png", &g.skeletonTexture},
-		{"assets/dungeon/items.png", &g.combatItemTexture},
-		{"assets/Objects/hart.png", &g.heart},
-		{"assets/Pixel_Paper_v1.0/2 Spritesheet/1_v2.png", &g.book},
-		{"assets/Objects/Basic_tools_and_meterials.png", &g.tools},
-	} {
+	textures := g.assetTextures()
+	for _, item := range textures {
 		*item.texture = rl.LoadTexture(item.path)
 		if !rl.IsTextureReady(*item.texture) {
 			return fmt.Errorf("could not load texture %q", item.path)
 		}
 	}
 
-	g.assets = assetsmanager.NewAssetManager()
-	g.assets.LoadTexture("items_basic_SpriteSheet", &g.tools)
-	g.assets.LoadTexture("basic_player_SpriteSheet", &g.playerTexture)
-	g.assets.LoadTexture("grass_SpriteSheet", &g.grass)
-	g.assets.LoadTexture("heart_SpriteSheet", &g.heart)
-	g.assets.LoadTexture("eqSprite_SpriteSheet", &g.book)
-
-	var idleAnimations []assetsmanager.Animation
-	for i, direction := range []string{"down", "up", "left", "right"} {
-		y := float32(i * frameSize)
-		idleAnimations = append(idleAnimations, assetsmanager.Animation{
-			Name: "Idle_" + direction,
-			Frames: []assetsmanager.AssetsCoordinates{
-				{Y: y, Width: frameSize, Height: frameSize},
-				{X: frameSize, Y: y, Width: frameSize, Height: frameSize},
-			},
+	g.assets = make([]sprite.Sprite, 0, len(textures))
+	for _, item := range textures {
+		g.assets = append(g.assets, sprite.Sprite{
+			Name:  item.name,
+			Atlas: sprite.Atlas{Name: item.name, Path: item.path, Texture: *item.texture},
+			Clips: g.assetClips(item.texture),
 		})
-	}
-	for _, asset := range []struct {
-		name       string
-		texture    string
-		idle       assetsmanager.AssetsCoordinates
-		animations []assetsmanager.Animation
-	}{
-		{"items_basic_axe_obj", "items_basic_SpriteSheet", assetsmanager.AssetsCoordinates{X: 17, Width: 16, Height: 16}, nil},
-		{"basic_player_Asset_obj", "basic_player_SpriteSheet", assetsmanager.AssetsCoordinates{Width: frameSize, Height: frameSize}, idleAnimations},
-		{"Heart_Asset_Obj", "heart_SpriteSheet", assetsmanager.AssetsCoordinates{Width: 7, Height: 5}, nil},
-		{"EqBook_progress_bar_empty_1_Asset_Obj", "eqSprite_SpriteSheet", assetsmanager.AssetsCoordinates{X: 448, Y: 2981, Width: 12, Height: 7}, nil},
-	} {
-		if err := g.assets.CreateAsset(asset.name, asset.texture, len(asset.animations) > 0, asset.idle, asset.animations); err != nil {
-			return err
-		}
 	}
 
 	if g.settings.MusicDisabled {
@@ -83,6 +66,28 @@ func (g *game) loadAssets() error {
 	return nil
 }
 
+func (g *game) assetClips(texture *rl.Texture2D) []sprite.Clip {
+	switch texture {
+	case &g.playerTexture:
+		return playerSpriteClips()
+	case &g.combatItemTexture:
+		return combatItemClips()
+	case &g.slimeTexture:
+		return []sprite.Clip{slimeIdleClip}
+	case &g.skeletonTexture:
+		return []sprite.Clip{{Name: "Idle", Frames: []sprite.Frame{enemyAtlasFrame(protocol.EnemySkeleton, 0)}}}
+	case &g.portalEffect:
+		return []sprite.Clip{portalIdleClip}
+	case &g.grass, &g.lobbyTerrain:
+		return []sprite.Clip{mapTileClip(*texture, tileSize)}
+	case &g.chest:
+		return []sprite.Clip{mapTileClip(*texture, frameSize)}
+	default:
+		source := rl.NewRectangle(0, 0, float32(texture.Width), float32(texture.Height))
+		return []sprite.Clip{{Name: "Full texture", Frames: []sprite.Frame{{Source: source}}}}
+	}
+}
+
 func (g *game) unloadAssets() {
 	if g.settings.MusicStream != nil {
 		rl.UnloadMusicStream(g.music)
@@ -90,12 +95,9 @@ func (g *game) unloadAssets() {
 	if rl.IsAudioDeviceReady() {
 		rl.CloseAudioDevice()
 	}
-	for _, texture := range []rl.Texture2D{
-		g.tools, g.book, g.heart, g.combatItemTexture, g.skeletonTexture, g.slimeTexture, g.playerTexture,
-		g.inviteDoor, g.mailbox, g.portalEffect, g.portal, g.lobbyTerrain, g.chest, g.grass,
-	} {
-		if rl.IsTextureReady(texture) {
-			rl.UnloadTexture(texture)
+	for _, item := range g.assetTextures() {
+		if rl.IsTextureReady(*item.texture) {
+			rl.UnloadTexture(*item.texture)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/PAW122/Go-game/engine/loop"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
@@ -49,12 +50,10 @@ func StartMapEditor() {
 	// Inicjalizacja mapy kafelków
 	resetTileMap()
 
-	rl.SetTargetFPS(60)
-
-	for !rl.WindowShouldClose() {
+	loop.Run(loop.DefaultFPS, func(loop.Frame) bool {
 		handleInput()
-
-		rl.BeginDrawing()
+		return true
+	}, func(loop.Frame) {
 		rl.ClearBackground(rl.RayWhite)
 
 		drawEditor()
@@ -64,8 +63,7 @@ func StartMapEditor() {
 			drawSettingsMenu()
 		}
 
-		rl.EndDrawing()
-	}
+	})
 }
 
 func handleInput() {

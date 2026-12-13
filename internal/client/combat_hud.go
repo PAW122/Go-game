@@ -185,7 +185,7 @@ func (g *game) drawCombatItemIcon(item protocol.ItemKind, hand rl.Vector2, size,
 	sprite, _ := combatItemArt(item)
 	if sprite >= 0 {
 		rotation, facingLeft := uprightItemRotation(rotation)
-		origin := rl.Vector2Scale(combatItemGrips[sprite], size/combatIconSize)
+		origin := rl.Vector2Scale(combatItemAtlasFrame(sprite).Pivot, size/combatIconSize)
 		g.drawCombatItemSprite(sprite, hand, size, rotation, origin, facingLeft, rl.White)
 	} else {
 		drawDungeonShopWeapon(item, hand, size, rotation)
@@ -204,7 +204,7 @@ func uprightItemRotation(angle float32) (rotation float32, facingLeft bool) {
 }
 
 func (g *game) drawCombatItemSprite(sprite int, position rl.Vector2, size, rotation float32, origin rl.Vector2, facingLeft bool, tint rl.Color) {
-	source := rl.NewRectangle(float32(sprite*combatIconSize), 0, combatIconSize, combatIconSize)
+	source := combatItemAtlasFrame(sprite).Source
 	if facingLeft {
 		source.Width = -source.Width
 		origin.X = size - origin.X

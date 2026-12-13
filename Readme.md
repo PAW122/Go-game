@@ -15,6 +15,8 @@ Domyślnie poruszasz się klawiszami WASD lub strzałkami. `Q` otwiera ekwipunek
 
 Flaga `-no-music` wyłącza muzykę na czas danego uruchomienia. Działa również z `-join` i w skrypcie `scripts\multiplayer.bat -no-music`.
 
+`F8` otwiera podgląd atlasów i animacji w trakcie gry. Jeśli masz już przypisany `F8`, użyj `Ctrl+F8`. Wybierz zasób, animację lub pojedynczą klatkę, żeby sprawdzić jej wycinek w atlasie, punkt obrotu i punkt chwytu. `Esc` lub `F8` zamyka podgląd. W lochu solo podgląd pauzuje rozgrywkę.
+
 Gra używa widoku 2.5D na wyspie, mapie treningowej i wszystkich piętrach lochu. Krawędzie podłogi są równoległe do osi ekranu, a `WASD` i strzałki dają tę samą prędkość w każdym kierunku.
 
 Pod `Q` w zakładce **Encyclopedia** znajdziesz przeciwników, którym zadałeś ostatni cios, oraz przedmioty, które choć raz trafiły do twojego wyposażenia. Wybierz wpis, aby przeczytać opis i sprawdzić statystyki przedmiotu. Gra zapisuje odkrycia od razu w lokalnym profilu gracza. Używaj tej samej wartości `-name`, aby wrócić do swoich wpisów.
@@ -96,10 +98,37 @@ Opcja `-config ścieżka/do/pliku.json` wskazuje alternatywną konfigurację ser
 | `internal/controls/` | Domyślne i własne przypisania klawiszy |
 | `internal/mapeditor/`, `internal/worldmap/` | Edytor oraz odczyt map |
 | `server/`, `internal/gameclient/`, `internal/protocol/`, `internal/invite/` | Serwer, klient WebSocket, format wiadomości i kody zaproszeń |
-| `internal/assetsmanager/`, `internal/player/`, `internal/interactions/` | Tekstury i animacje, statystyki, interakcje |
+| `engine/` | Osobny moduł Go z pętlą klatek, atlasami, animacjami, rysowaniem sprite'ów i inspektorem |
+| `internal/player/`, `internal/interactions/` | Statystyki i interakcje |
 | `assets/`, `maps/`, `config/` | Grafika i audio, mapy oraz konfiguracja serwera |
 
-Na Windows uruchom `go test ./...` i `go vet ./...`. Na Linuksie możesz sprawdzić części działające bez raylib poleceniem `go test -race ./cmd/server ./server ./internal/gameclient ./internal/invite ./internal/worldmap`.
+Na Windows uruchom `go test ./... ./engine/...` i `go vet ./... ./engine/...`. Na Linuksie możesz sprawdzić części działające bez raylib poleceniem `go test -race ./cmd/server ./server ./internal/gameclient ./internal/invite ./internal/worldmap`.
+
+## Silnik gry
+
+Moduł `github.com/PAW122/Go-game/engine` udostępnia trzy pakiety.
+
+- `loop` prowadzi pętlę w otwartym oknie Raylib, wywołuje aktualizację i rysowanie oraz ustawia domyślny limit 60 FPS. Aplikacja dostaje znacznik czasu bieżącej klatki (`Now`), długość poprzedniej klatki (`Delta`) i czas od startu pętli (`Elapsed`). Ten sam kod obsługuje grę, edytor map i przykład.
+- `sprite` wybiera klatki na podstawie upływu czasu, rysuje je i udostępnia `Playback` do odtwarzania, pauzy oraz ręcznego przewijania. Aplikacja dostarcza tekstury, klatki i punkty chwytu.
+- `inspector` pokazuje i odtwarza atlasy. W Go-game skrót `F8` oraz pauza solo są obsługiwane przez klienta gry.
+
+Z katalogu głównego uruchom przykład silnika, który tworzy własny atlas i odtwarza animację:
+
+```powershell
+$env:CGO_ENABLED = "0"
+$env:Path = "$(Get-Location);$env:Path"
+go run ./engine/examples/sprites
+```
+
+`go.work` łączy oba moduły w repozytorium. Dopóki silnik jest używany lokalnie, główny `go.mod` wskazuje na `./engine` także przy wyłączonym workspace. Aby użyć lokalnego silnika w innym projekcie, zaimportuj `github.com/PAW122/Go-game/engine/sprite` lub `github.com/PAW122/Go-game/engine/inspector`, a w jego katalogu uruchom:
+
+```powershell
+go mod edit -require=github.com/PAW122/Go-game/engine@v0.0.0
+go mod edit "-replace=github.com/PAW122/Go-game/engine=F:/GitHub/Go-game/engine"
+go mod tidy
+```
+
+W wydaniu modułu z podkatalogu tag ma format `engine/v0.1.0`. Po opublikowaniu takiego wydania projekt może przypiąć `v0.1.0` i usunąć lokalny `replace`. Gra i przykład korzystają z Raylib, więc na Windows potrzebują zgodnego `raylib.dll` dostępnego dla procesu.
 
 ## Format mapy
 

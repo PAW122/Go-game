@@ -1,13 +1,9 @@
 package client
 
-import (
-	"game/internal/protocol"
+import "game/internal/protocol"
 
-	rl "github.com/gen2brain/raylib-go/raylib"
-)
-
-func (g *game) update() {
-	g.movePlayer(min(rl.GetFrameTime(), 0.25))
+func (g *game) update(deltaSeconds float32) {
+	g.movePlayer(min(deltaSeconds, 0.25))
 	if g.dungeonFloor != nil {
 		g.dungeonMap.discover(g.dungeonFloor, protocol.Tile{
 			Column: int(g.playerDest.X / tileSize),
@@ -27,9 +23,7 @@ func (g *game) update() {
 		self.AnimationStart > 0 && self.AnimationStart >= started-75 {
 		started = self.AnimationStart
 	}
-	g.frame = protocol.AnimationFrame(now, started, g.moving)
-	g.playerSrc.X = g.playerSrc.Width * float32(g.frame)
-	g.playerSrc.Y = g.playerSrc.Height * float32(g.direction)
+	g.frame = playerAnimationFrame(g.direction, g.moving, now, started)
 
 	g.updateCamera()
 }

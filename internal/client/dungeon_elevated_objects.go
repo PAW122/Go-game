@@ -3,6 +3,7 @@ package client
 import (
 	"game/internal/protocol"
 
+	"github.com/PAW122/Go-game/engine/sprite"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
@@ -99,14 +100,13 @@ func (g *game) drawElevatedLocalPlayer(position rl.Vector2, now int64) {
 		return
 	}
 	pose := g.dungeonPlayerHitPose(g.onlineState.ID, now)
-	g.drawElevatedPlayerSprite(position, g.playerSrc, pose)
-	hand := rl.Vector2Add(position, pose.offset)
+	hand := g.drawElevatedPlayerSprite(position, playerSpriteFrame(g.direction, g.frame), pose)
 	if g.dungeonFloor != nil {
 		if !g.drawPlayerWeaponAction(g.onlineState.ID, hand, g.direction, now) {
-			g.drawHeldItemAt(g.onlineState.Combat.ActiveLoadout()[g.hotbarSlot], hand)
+			g.drawHeldItemAt(g.onlineState.Combat.ActiveLoadout()[g.hotbarSlot], position, hand)
 		}
 	} else if g.zone == protocol.WorldPractice {
-		g.drawHeldItemAt(protocol.ItemAxe, hand)
+		g.drawHeldItemAt(protocol.ItemAxe, position, hand)
 	}
 }
 
@@ -115,23 +115,23 @@ func (g *game) drawElevatedRemotePlayer(position rl.Vector2, state protocol.Play
 		drawElevatedDungeonGhost(position, now)
 		return
 	}
-	frame := protocol.AnimationFrame(g.networkClock(), state.AnimationStart, state.Moving)
-	direction := min(max(0, state.Direction), 3)
-	source := rl.NewRectangle(float32(frame*frameSize), float32(direction*frameSize), frameSize, frameSize)
+	frame := playerAnimationFrame(state.Direction, state.Moving, g.networkClock(), state.AnimationStart)
 	pose := g.dungeonPlayerHitPose(state.ID, now)
-	g.drawElevatedPlayerSprite(position, source, pose)
+	hand := g.drawElevatedPlayerSprite(position, playerSpriteFrame(state.Direction, frame), pose)
 	if g.dungeonFloor != nil {
-		g.drawPlayerWeaponAction(state.ID, rl.Vector2Add(position, pose.offset), state.Direction, now)
+		g.drawPlayerWeaponAction(state.ID, hand, state.Direction, now)
 	}
 }
 
-func (g *game) drawElevatedPlayerSprite(anchor rl.Vector2, source rl.Rectangle, pose dungeonActorPose) {
+func (g *game) drawElevatedPlayerSprite(anchor rl.Vector2, frame sprite.Frame, pose dungeonActorPose) rl.Vector2 {
 	rl.DrawEllipse(int32(anchor.X), int32(anchor.Y), 11, 3.8, rl.NewColor(22, 18, 30, 130))
 	width, height := g.playerDest.Width, g.playerDest.Height
 	destination := rl.NewRectangle(anchor.X+pose.offset.X, anchor.Y+pose.offset.Y, width, height)
-	// Each 48-pixel frame has transparent padding below the feet.
-	origin := rl.NewVector2(width/2, height*32/frameSize)
-	rl.DrawTexturePro(g.playerTexture, source, destination, origin, pose.rotation, pose.tint)
+	frame.Draw(g.playerTexture, destination, pose.rotation, pose.tint)
+	if frame.HasGrip {
+		return frame.PointToDestination(frame.Grip, destination, pose.rotation)
+	}
+	return g.renderDungeonWeaponPoint(rl.NewVector2(destination.X, destination.Y))
 }
 
 func drawElevatedDungeonGhost(anchor rl.Vector2, now int64) {

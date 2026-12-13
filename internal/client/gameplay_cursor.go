@@ -10,7 +10,7 @@ import (
 
 func (g *game) gameplayCursorActive() bool {
 	return (g.dungeonFloor != nil || g.zone == protocol.WorldPractice) && !g.dungeonPlayerDown() &&
-		!g.pause.IsOpen() && !g.inventoryOpen && !g.lobbyMenu.IsOpen() && !g.chatOpen && !g.dungeonShopOpen &&
+		!g.assetInspector.IsOpen() && !g.pause.IsOpen() && !g.inventoryOpen && !g.lobbyMenu.IsOpen() && !g.chatOpen && !g.dungeonShopOpen &&
 		g.onlineState.DungeonClock.PausedAt == 0
 }
 

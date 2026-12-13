@@ -3,6 +3,7 @@ package client
 import (
 	"math"
 	"strconv"
+	"time"
 
 	"game/internal/protocol"
 
@@ -64,28 +65,25 @@ func (g *game) drawDungeonEnemy(index int, enemy dungeonEnemyVisual, now int64, 
 		return
 	}
 	texture := g.skeletonTexture
-	width, height := protocol.EnemySpriteDimensions(enemy.kind)
-	frame := 0
+	frame := enemyAtlasFrame(enemy.kind, 0)
 	tint := dungeonEnemyColor(enemy.kind)
 	weapon, ranged := protocol.EnemyRangedWeapon(enemy.kind)
 	if enemy.kind == protocol.EnemySlime {
 		texture = g.slimeTexture
-		idleFrames := [...]int{0, 1, 2, 1}
-		tick := int(max(0, now) / 166 % int64(len(idleFrames)))
-		frame = idleFrames[(tick+index)%len(idleFrames)]
+		elapsed := time.Duration(max(0, now)+int64(index)*slimeIdleClip.FrameMillis) * time.Millisecond
+		frame, _ = slimeIdleClip.FrameAt(elapsed)
 	} else if ranged && enemy.pose.Aiming {
 		tint = rl.NewColor(255, 192, 154, 255)
 	}
-	source := rl.NewRectangle(float32(frame*width), 0, float32(width), float32(height))
 	rl.DrawEllipse(int32(position.X), int32(position.Y+5), 10, 4, shadow)
-	scaledWidth, scaledHeight := source.Width*protocol.EnemySpriteScale, source.Height*protocol.EnemySpriteScale
+	scaledWidth, scaledHeight := frame.Source.Width*protocol.EnemySpriteScale, frame.Source.Height*protocol.EnemySpriteScale
 	labelHeight := position.Y + protocol.EnemySpriteBottomOffset - scaledHeight - 5
 	if enemy.kind == protocol.EnemySlime {
 		scaledWidth *= 1 + .26*attackPose.charge - .12*attackPose.strike
 		scaledHeight *= 1 - .25*attackPose.charge + .3*attackPose.strike
 	}
 	destination := rl.NewRectangle(sprite.X, sprite.Y+protocol.EnemySpriteBottomOffset, scaledWidth, scaledHeight)
-	rl.DrawTexturePro(texture, source, destination, rl.NewVector2(scaledWidth/2, scaledHeight), attackPose.rotation, tint)
+	frame.Draw(texture, destination, attackPose.rotation, tint)
 	if ranged {
 		g.drawEnemyWeapon(enemy.position, enemy.pose, weapon, now)
 	} else if protocol.IsDungeonMage(enemy.kind) {

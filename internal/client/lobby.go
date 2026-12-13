@@ -67,7 +67,6 @@ func (g *game) enterScene(zone string, world worldmap.Map, spawn rl.Vector2) {
 	g.direction, g.frame, g.animationStart = 0, 0, 0
 	g.lastPosition = protocol.PlayerState{}
 	g.bowDrawStarted = time.Time{}
-	g.playerSrc.X, g.playerSrc.Y = 0, 0
 	g.movement = rl.Vector2{}
 	g.moving = false
 	g.closeChat()

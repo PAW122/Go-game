@@ -1,9 +1,6 @@
 package ui
 
 import (
-	"strconv"
-
-	"game/internal/assetsmanager"
 	"game/internal/types"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -27,16 +24,6 @@ var bookOrigins = [...]rl.Vector2{
 type Inventory struct {
 	page         int
 	encyclopedia encyclopediaBrowser
-}
-
-func DrawHealth(assets *assetsmanager.AssetsManager, stats types.PlayerObj, cam rl.Camera2D) {
-	heart, err := assets.GetAssetObj("Heart_Asset_Obj")
-	if err != nil {
-		return
-	}
-	x, y := int32(cam.Target.X), int32(cam.Target.Y)
-	rl.DrawText(strconv.Itoa(int(stats.Hp)), x+20, y, 10, rl.White)
-	heart.DrawTextureFromData_Idle(rl.NewRectangle(float32(x+30), float32(y), 14, 10))
 }
 
 func (inventory *Inventory) MultiplayerActive() bool {

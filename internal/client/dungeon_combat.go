@@ -77,7 +77,7 @@ func (g *game) useDungeonHotbarItem() {
 	}
 }
 
-func (g *game) drawHeldItemAt(item protocol.ItemKind, player rl.Vector2) {
+func (g *game) drawHeldItemAt(item protocol.ItemKind, player, hand rl.Vector2) {
 	weapon, _ := protocol.Weapon(item)
 	grip := g.dungeonPlayerWeaponGrip(player, weapon)
 	aimY := grip.Y
@@ -87,7 +87,6 @@ func (g *game) drawHeldItemAt(item protocol.ItemKind, player rl.Vector2) {
 	aim := g.dungeonWeaponAim(weapon)
 	angle := math.Atan2(float64(aim.Y-aimY), float64(aim.X-player.X))
 	direction := rl.NewVector2(float32(math.Cos(angle)), float32(math.Sin(angle)))
-	hand := projectileOffset(g.renderDungeonWeaponPoint(grip), direction, 9, 0)
 	if item == protocol.ItemBow && !g.bowDrawStarted.IsZero() {
 		progress := min(1, float32(time.Since(g.bowDrawStarted))/float32(protocol.BowDrawTime))
 		drawDrawnBow(hand, direction, progress)

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"slices"
 	"time"
 
 	"game/internal/controls"
@@ -20,6 +21,21 @@ func (g *game) input() {
 	g.movement = rl.Vector2{}
 	g.moving = false
 	escape := rl.IsKeyPressed(rl.KeyEscape)
+	inspect := rl.IsKeyPressed(rl.KeyF8)
+	if g.assetInspector.IsOpen() {
+		if escape || inspect {
+			g.assetInspector.Close()
+		}
+		return
+	}
+	if inspect && slices.Contains(g.bindings[:], int32(rl.KeyF8)) {
+		inspect = rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
+	}
+	if inspect && !escape && len(g.assets) > 0 && !g.pause.IsOpen() && !g.inventoryOpen &&
+		!g.lobbyMenu.IsOpen() && !g.dungeonShopOpen && !g.chatOpen {
+		g.assetInspector.Open()
+		return
+	}
 	if g.dungeonShopOpen && !escape {
 		g.handleDungeonShop()
 		return
