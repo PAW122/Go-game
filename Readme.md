@@ -15,6 +15,10 @@ Domyślnie poruszasz się klawiszami WASD lub strzałkami. `Q` otwiera ekwipunek
 
 Flaga `-no-music` wyłącza muzykę na czas danego uruchomienia. Działa również z `-join` i w skrypcie `scripts\multiplayer.bat -no-music`.
 
+Gra używa widoku 2.5D na wyspie, mapie treningowej i wszystkich piętrach lochu. Krawędzie podłogi są równoległe do osi ekranu, a `WASD` i strzałki dają tę samą prędkość w każdym kierunku.
+
+Pod `Q` w zakładce **Encyclopedia** znajdziesz przeciwników, którym zadałeś ostatni cios, oraz przedmioty, które choć raz trafiły do twojego wyposażenia. Wybierz wpis, aby przeczytać opis i sprawdzić statystyki przedmiotu. Gra zapisuje odkrycia od razu w lokalnym profilu gracza. Używaj tej samej wartości `-name`, aby wrócić do swoich wpisów.
+
 ## Wyspa lobby
 
 Gracz zaczyna na wyspie, od strony południowego pomostu. Podejdź do obiektu i naciśnij `E`.
@@ -35,13 +39,15 @@ Serwer dobiera liczbę przeciwników do wielkości drużyny i numeru piętra, do
 
 W pomieszczeniach pojawiają się proste ścianki ze skrzynek, narożniki w kształcie litery L i prostokątne osłony. Można je rozbić bronią białą albo pociskami. Całe skrzynki blokują przejście, strzały i pole widzenia przeciwników.
 
+W salach bojowych mogą pojawić się koryta z wodą i płyty z kolcami. Wodę trzeba obejść, a pociski przelatują nad nią. Płyta rozjaśnia się na pomarańczowo przed wysunięciem kolców. Przebiegnij po niej, gdy kolce są schowane. Wysunięte kolce zadają 10 punktów obrażeń.
+
 Przeciwnik wykrywa widocznego gracza z odległości do 16 kafelków po wejściu gracza do jego sali. Po utracie gracza z oczu sprawdza jego ostatnią zapamiętaną pozycję, a potem patroluje swoją salę. W `Esc` → **Settings** → **UI** włącz **Show enemy paths**, aby zobaczyć trasy przeciwników, lub **Show enemy levels**, aby wyświetlić poziomy nad ich paskami życia.
 
-Drzwi sali z przeciwnikami zamykają się po wejściu gracza i otwierają po pokonaniu jej załogi. Aby użyć portalu, drużyna musi oczyścić co najmniej jedną salę i dokończyć aktywne walki.
+Drzwi sali z przeciwnikami zamykają się po wejściu gracza i otwierają po pokonaniu jej załogi. Przejdź przez bramę, zanim zaatakujesz przeciwników w środku. Brama zatrzymuje cięcia i pociski graczy również wtedy, gdy jest otwarta. Aby użyć portalu, drużyna musi oczyścić co najmniej jedną salę i dokończyć aktywne walki.
 
 Łucznicy zatrzymują się w zasięgu 12 kafelków, napinają łuk i wypuszczają strzałę. Strzelba wypuszcza wachlarz siedmiu wolnych śrucin. Snajper pokazuje ładowanie laserem, na krótko blokuje cel i strzela szybkim pociskiem. Ściany, skrzynki i zamknięte drzwi zatrzymują wrogie pociski.
 
-Pistoleciarz oddaje pojedyncze, powolne strzały. Mag leczący przywraca życie pobliskim przeciwnikom. Mag meteorytów oznacza miejsce trafienia na ziemi, a po chwili meteoryt uderza i wybucha.
+Pistoleciarz oddaje pojedyncze, powolne strzały. Mag leczący chowa się za innymi przeciwnikami i przywraca im życie z bliska. Mag meteorytów oznacza miejsce trafienia na ziemi, a po chwili meteoryt uderza i wybucha. Wrogowie walczący wręcz wykonują zamach przed uderzeniem, dając szansę na unik.
 
 Pokonani przeciwnicy upuszczają od dwóch do czterech monet. Monety lecą do najbliższego żywego gracza w promieniu czterech kafelków, jeśli nic ich od niego nie odgradza. Saldo widać nad paskami HP i armora. Zebrane monety przechodzą na kolejne piętra tej samej wyprawy.
 
@@ -51,7 +57,7 @@ Zwykła skrzynia po otwarciu wyrzuca na ziemię 8 monet, miksturę i losową bro
 
 W wybranych salach walka ma dwie lub trzy fale. Po pokonaniu grupy pojawia się następna, a drzwi otwierają się po ostatniej fali. Numer fali jest widoczny podczas walki.
 
-W lochu przewijaj kółkiem myszy albo użyj klawiszy `1`–`6`, aby wybrać siekierę, miecz, łuk, pistolet, karabin lub miksturę. Lewy przycisk myszy atakuje w kierunku kursora albo wypija wybraną miksturę. Przytrzymaj go, aby strzelać seriami z karabinu. Paski nad przeciwnikami pokazują ich pozostałe życie.
+W lochu przewijaj kółkiem myszy albo użyj klawiszy `1`–`6`, aby wybrać siekierę, miecz, łuk, pistolet, karabin lub miksturę. Lewy przycisk myszy atakuje w kierunku celownika albo wypija wybraną miksturę. Przytrzymaj go, aby strzelać seriami z karabinu. Wypełnienie slotu pokazuje czas do kolejnego ataku. Paski nad przeciwnikami pokazują ich pozostałe życie.
 
 Siekiera ma zasięg 52 pikseli i szerszy zamach. Miecz sięga 60 pikseli. Podświetlony obszar pokazuje, gdzie cięcie może trafić przeciwnika. Ściany, skrzynki i zamknięte drzwi przycinają ten obszar.
 

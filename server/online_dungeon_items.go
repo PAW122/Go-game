@@ -19,7 +19,7 @@ func (r *onlineRoom) dropDungeonItem(item protocol.ItemKind, quantity int, posit
 
 func (r *onlineRoom) dungeonDropPoint(origin combatPoint, dx, dy float64) combatPoint {
 	point := combatPoint{origin.x + dx, origin.y + dy}
-	if r.dungeonPositionWalkable(float32(point.x), float32(point.y)) {
+	if r.dungeonGroundPositionWalkable(float32(point.x), float32(point.y)) {
 		return point
 	}
 	return origin
@@ -54,8 +54,8 @@ func (h *onlineHub) pickupDungeonItem(player *onlinePlayer, message protocol.Mes
 		return
 	}
 	drop := room.combat.items[index]
-	now := time.Now()
-	if drop.ChestAt > 0 && room.dungeonTime(now).UnixMilli()-drop.ChestAt < protocol.DungeonItemDropFlightMillis {
+	now := room.dungeonTime(time.Now())
+	if drop.ChestAt > 0 && now.UnixMilli()-drop.ChestAt < protocol.DungeonItemDropFlightMillis {
 		return
 	}
 	position := combatPoint{float64(player.position.X), float64(player.position.Y)}
@@ -84,6 +84,7 @@ func (h *onlineHub) pickupDungeonItem(player *onlinePlayer, message protocol.Mes
 	loadout[slot] = drop.Item
 	combat.loadout = loadout
 	combat.bowDrawAt = time.Time{}
+	player.recordDungeonInventory()
 	room.combat.items = slices.Delete(room.combat.items, index, index+1)
 	if replaced != "" && replacedQuantity > 0 {
 		// Put the previous item where the player found the new one.

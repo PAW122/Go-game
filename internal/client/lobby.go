@@ -47,10 +47,13 @@ func tileCenter(column, row int) rl.Vector2 {
 
 func (g *game) enterWorld(zone string) {
 	g.dungeonFloor = nil
+	g.dungeonObstacles = nil
 	g.dungeonCrateIndex = nil
 	g.dungeonDoorIndex = nil
+	g.dungeonGates = nil
 	g.dungeonMap = dungeonMinimap{}
 	if zone == protocol.WorldPractice {
+		g.recordDiscoveries(protocol.DungeonDiscoveries{Items: []protocol.ItemKind{protocol.ItemAxe}})
 		g.enterScene(zone, g.practiceWorld, g.practiceSpawn())
 		return
 	}

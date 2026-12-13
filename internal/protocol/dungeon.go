@@ -68,19 +68,20 @@ type DungeonDoor struct {
 // DungeonFloor is the server-generated map shared by everyone in a run.
 // Tiles is a row-major grid of '.' (floor) and '#' (wall).
 type DungeonFloor struct {
-	Seed     int64            `json:"seed"`
-	Level    int              `json:"level"`
-	Layout   DungeonLayout    `json:"layout,omitempty"`
-	Width    int              `json:"width"`
-	Height   int              `json:"height"`
-	Tiles    string           `json:"tiles"`
-	Spawn    Tile             `json:"spawn"`
-	Exit     Tile             `json:"exit"`
-	Rooms    []DungeonRoom    `json:"rooms,omitempty"`
-	Enemies  []EnemySpawn     `json:"enemies,omitempty"`
-	Crates   []Tile           `json:"crates,omitempty"`
-	Doors    []DungeonDoor    `json:"doors,omitempty"`
-	Features []DungeonFeature `json:"features,omitempty"`
+	Seed      int64             `json:"seed"`
+	Level     int               `json:"level"`
+	Layout    DungeonLayout     `json:"layout,omitempty"`
+	Width     int               `json:"width"`
+	Height    int               `json:"height"`
+	Tiles     string            `json:"tiles"`
+	Spawn     Tile              `json:"spawn"`
+	Exit      Tile              `json:"exit"`
+	Rooms     []DungeonRoom     `json:"rooms,omitempty"`
+	Enemies   []EnemySpawn      `json:"enemies,omitempty"`
+	Crates    []Tile            `json:"crates,omitempty"`
+	Doors     []DungeonDoor     `json:"doors,omitempty"`
+	Features  []DungeonFeature  `json:"features,omitempty"`
+	Obstacles []DungeonObstacle `json:"obstacles,omitempty"`
 }
 
 func DungeonWorld(level int) string {
@@ -143,7 +144,7 @@ func (floor *DungeonFloor) Valid() bool {
 			return false
 		}
 	}
-	return floor.validFeatures(occupied) && floor.validDungeonWaves()
+	return floor.validObstacles(occupied) && floor.validFeatures(occupied) && floor.validDungeonWaves()
 }
 
 func doorOnPerimeter(room DungeonRoom, tile Tile) bool {

@@ -30,14 +30,19 @@ func (g *game) useDungeonBow() {
 	case g.bowDrawStarted.IsZero():
 		return
 	case rl.IsMouseButtonReleased(rl.MouseButtonLeft):
+		if g.dungeonDoorwayAt(g.playerDest.X, g.playerDest.Y) {
+			g.cancelDungeonBowDraw()
+			g.notify("Step away from the gate to attack.")
+			return
+		}
 		now := time.UnixMilli(g.dungeonClock())
-		aim := rl.GetScreenToWorld2D(rl.GetMousePosition(), g.camera)
-		if now.Before(g.nextItemUse) || !g.online.UseDungeonItem(protocol.ItemBow, aim.X, aim.Y) {
+		aim := g.aimWorldAtHeight(g.dungeonWeaponElevation())
+		if g.itemCooldown.progress(now) < 1 || !g.online.UseDungeonItem(protocol.ItemBow, aim.X, aim.Y) {
 			g.cancelDungeonBowDraw()
 			return
 		}
 		weapon, _ := protocol.Weapon(protocol.ItemBow)
-		g.nextItemUse = now.Add(weapon.Cooldown)
+		g.itemCooldown = hotbarCooldown{item: protocol.ItemBow, started: now, duration: weapon.Cooldown}
 		g.bowDrawStarted = time.Time{}
 	case !rl.IsMouseButtonDown(rl.MouseButtonLeft):
 		g.cancelDungeonBowDraw()

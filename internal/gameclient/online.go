@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -72,8 +73,10 @@ type OnlineSnapshot struct {
 	Chat                        map[string]protocol.Message
 	Dungeon                     *protocol.DungeonFloor
 	Combat                      *protocol.DungeonCombat
+	Discoveries                 protocol.DungeonDiscoveries
 	EnemyPositions              []protocol.DungeonEnemyState // Positions blended for rendering.
 	Attacks                     []protocol.DungeonAttack
+	WeaponActions               map[string]DungeonWeaponAction
 	Projectiles                 []protocol.DungeonProjectile
 	Impacts                     []protocol.DungeonImpact
 }
@@ -138,6 +141,8 @@ func (o *Online) Snapshot() OnlineSnapshot {
 	now := time.Now()
 	snapshot := o.state
 	snapshot.RoomReady = o.state.Online && o.roomReceived
+	snapshot.Discoveries.Enemies = slices.Clone(o.state.Discoveries.Enemies)
+	snapshot.Discoveries.Items = slices.Clone(o.state.Discoveries.Items)
 	if o.state.Dungeon != nil {
 		floor := *o.state.Dungeon
 		floor.Enemies = slices.Clone(floor.Enemies)
@@ -145,6 +150,7 @@ func (o *Online) Snapshot() OnlineSnapshot {
 		floor.Crates = slices.Clone(floor.Crates)
 		floor.Doors = slices.Clone(floor.Doors)
 		floor.Features = slices.Clone(floor.Features)
+		floor.Obstacles = slices.Clone(floor.Obstacles)
 		snapshot.Dungeon = &floor
 	}
 	snapshot.ServerNow = now.UnixMilli()
@@ -157,7 +163,11 @@ func (o *Online) Snapshot() OnlineSnapshot {
 		combat.EnemyPositions = slices.Clone(combat.EnemyPositions)
 		combat.CoinDrops = slices.Clone(combat.CoinDrops)
 		combat.ItemDrops = slices.Clone(combat.ItemDrops)
+		combat.PlayerHits = slices.Clone(combat.PlayerHits)
 		combat.Spells = slices.Clone(combat.Spells)
+		for i := range combat.Spells {
+			combat.Spells[i].Targets = slices.Clone(combat.Spells[i].Targets)
+		}
 		for i := range combat.CoinDrops {
 			coin := &combat.CoinDrops[i]
 			coin.X, coin.Y = o.coinBlends[coin.ID].coordinatesAt(coin.X, coin.Y, now)
@@ -174,6 +184,10 @@ func (o *Online) Snapshot() OnlineSnapshot {
 	}
 	dungeonNow := snapshot.DungeonClock.Time(snapshot.ServerNow)
 	cutoff := dungeonNow - attackRetention.Milliseconds()
+	maps.DeleteFunc(o.state.WeaponActions, func(_ string, action DungeonWeaponAction) bool {
+		return action.At < cutoff
+	})
+	snapshot.WeaponActions = maps.Clone(o.state.WeaponActions)
 	o.state.Attacks = slices.DeleteFunc(o.state.Attacks, func(attack protocol.DungeonAttack) bool {
 		return attack.ServerTime < cutoff
 	})
@@ -455,6 +469,7 @@ func (o *Online) runConnection(ctx context.Context, conn *websocket.Conn, assign
 		return context.Canceled
 	}
 	o.state.ID, o.state.Name = assignment.ID, assignment.Name
+	o.mergeDungeonDiscoveries(assignment.Discoveries)
 	o.state.Online = true
 	o.state.Status = "Connected."
 	o.commands = commands
@@ -551,18 +566,24 @@ func (o *Online) receive(message protocol.Message, now, pingAt time.Time) {
 	case protocol.ActionDungeonCombat:
 		if o.currentDungeon(message.Room, message.World) && message.Combat.Valid(o.state.Dungeon) {
 			o.updateDungeonCombat(message.Combat, now, false)
+			o.mergeDungeonDiscoveries(message.Discoveries)
 		}
 	case protocol.ActionDungeonAttack:
 		if o.currentDungeon(message.Room, message.World) && message.ServerTime > 0 && message.Attack.Valid(o.state.Dungeon) {
 			attack := *message.Attack
 			attack.ServerTime = message.ServerTime
 			o.state.Attacks = appendCombatEvent(o.state.Attacks, attack, maxAttackEvents)
+			o.recordDungeonWeaponAction(message.ID, attack.Item, attack.ServerTime, attack.FromX, attack.FromY, attack.ToX, attack.ToY)
 		}
 	case protocol.ActionDungeonProjectile:
 		if o.currentDungeon(message.Room, message.World) && message.ServerTime > 0 && message.Projectile.Valid(o.state.Dungeon) {
 			projectile := *message.Projectile
 			projectile.ServerTime = message.ServerTime
 			o.startProjectile(projectile)
+			if !projectile.Hostile {
+				o.recordDungeonWeaponAction(message.ID, projectile.Item, projectile.ServerTime,
+					projectile.FromX, projectile.FromY, projectile.ToX, projectile.ToY)
+			}
 		}
 	case protocol.ActionDungeonImpact:
 		if o.currentDungeon(message.Room, message.World) && message.ServerTime > 0 && message.Impact.Valid(o.state.Dungeon) {
@@ -652,6 +673,13 @@ func (o *Online) updateDungeonPositionCorrection(message protocol.Message) {
 
 func (o *Online) clearDungeonEffects() {
 	o.state.Attacks, o.state.Projectiles, o.state.Impacts = nil, nil, nil
+	o.state.WeaponActions = nil
+}
+
+func (o *Online) mergeDungeonDiscoveries(discoveries *protocol.DungeonDiscoveries) {
+	if discoveries.Valid() {
+		o.state.Discoveries.Merge(*discoveries)
+	}
 }
 
 func (o *Online) updateRoom(message protocol.Message, now time.Time) {
@@ -698,6 +726,7 @@ func (o *Online) updateRoom(message protocol.Message, now time.Time) {
 	}
 	o.state.MusicEpoch = message.MusicEpoch
 	o.state.RoomMembers = message.Players
+	o.mergeDungeonDiscoveries(message.Discoveries)
 
 	active := make(map[string]bool, len(message.States))
 	for _, state := range message.States {

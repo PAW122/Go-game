@@ -11,12 +11,13 @@ const dungeonProjectileInterval = 25 * time.Millisecond
 
 type dungeonProjectile struct {
 	id              uint64
+	shooterID       string
 	item            protocol.ItemKind
 	from, direction combatPoint
 	started         time.Time
 	speed, reach    float64
 	damage          int
-	blockedByWall   bool
+	blockedAtEnd    bool
 	traveled        float64
 	hostile         bool
 }
@@ -79,9 +80,14 @@ func (h *onlineHub) launchRangedEnemyProjectiles(room *onlineRoom, kind string, 
 func (h *onlineHub) launchCombatProjectile(room *onlineRoom, shooterID string, projectile dungeonProjectile) {
 	room.projectileSequence++
 	projectile.id = room.projectileSequence
+	projectile.shooterID = shooterID
 	maxRange := projectile.reach
-	reach := dungeonWallDistance(room.dungeon, projectile.from, projectile.direction, maxRange)
-	projectile.reach, projectile.blockedByWall = reach, reach < maxRange
+	walkable := room.dungeonWalkableWithoutCrates
+	if !projectile.hostile {
+		walkable = room.dungeonAttackWalkable(room.dungeonAttackRoom(enemyTile(projectile.from)), walkable)
+	}
+	reach, _ := traceDungeonRay(walkable, projectile.from, projectile.direction, maxRange)
+	projectile.reach, projectile.blockedAtEnd = reach, reach < maxRange
 	end := projectile.pointAt(reach)
 	h.broadcastRoom(room, protocol.Message{
 		Action: protocol.ActionDungeonProjectile, ID: shooterID, Room: room.id, World: room.world,
@@ -102,13 +108,16 @@ func (h *onlineHub) launchCombatProjectile(room *onlineRoom, shooterID string, p
 	h.scheduleDungeonProjectiles(room)
 }
 
-func (r *onlineRoom) nearestProjectileEnemy(p dungeonProjectile) (int, float64) {
+func (r *onlineRoom) nearestProjectileEnemy(p dungeonProjectile, attackRoom int) (int, float64) {
 	hit, nearest := -1, p.reach
 	for index, enemy := range r.dungeon.Enemies {
 		if r.combat.enemyHP[index] == 0 {
 			continue
 		}
 		target := r.enemyPosition(index)
+		if !r.dungeonAttackCanReachTile(attackRoom, enemyTile(target)) {
+			continue
+		}
 		distance := projectileEnemyDistance(p, enemy.Kind, target)
 		if distance < nearest {
 			hit, nearest = index, distance
@@ -127,11 +136,15 @@ type projectileContact struct {
 func (r *onlineRoom) nearestProjectilePlayer(p dungeonProjectile) (*onlinePlayer, float64) {
 	var hit *onlinePlayer
 	nearest := p.reach
+	from := enemyTile(p.from)
 	for _, player := range r.members {
 		if player.session == nil || player.session.stopped || player.position.ID == "" || player.combat.vitals.HP == 0 {
 			continue
 		}
 		x, y := float64(player.position.X), float64(player.position.Y)
+		if r.separatedByClosedDungeonRoom(from, dungeonPlayerTile(player.position.X, player.position.Y)) {
+			continue
+		}
 		// Follow the visible body around the player's position in every facing.
 		distance := projectileBoxDistance(p, combatRect{x - 10, y - 14, x + 10, y + 14}, p.reach)
 		if distance < nearest || (distance == nearest && hit != nil && player.id < hit.id) {
@@ -146,17 +159,25 @@ func (r *onlineRoom) findProjectileContact(p dungeonProjectile, traveled float64
 	segment := dungeonProjectile{
 		from: p.pointAt(p.traveled), direction: p.direction, reach: traveled - p.traveled,
 	}
-	obstacleAt, tile := traceDungeonRay(r.dungeonWalkable, segment.from, segment.direction, segment.reach)
+	attackRoom := -1
+	walkable := r.dungeonWalkable
+	if !p.hostile {
+		attackRoom = r.dungeonAttackRoom(enemyTile(p.from))
+		walkable = r.dungeonAttackWalkable(attackRoom, walkable)
+	}
+	obstacleAt, tile := traceDungeonRay(walkable, segment.from, segment.direction, segment.reach)
 	contact := projectileContact{enemy: -1, crate: -1}
 	if obstacleAt < segment.reach {
 		contact.blocked = true
-		contact.crate = r.crateAt(tile)
+		if !p.hostile && r.dungeonAttackCanReachTile(attackRoom, tile) {
+			contact.crate = r.crateAt(tile)
+		}
 		segment.reach = obstacleAt
 	}
 	if p.hostile {
 		contact.player, contact.distance = r.nearestProjectilePlayer(segment)
 	} else {
-		contact.enemy, contact.distance = r.nearestProjectileEnemy(segment)
+		contact.enemy, contact.distance = r.nearestProjectileEnemy(segment, attackRoom)
 	}
 	if contact.player != nil || contact.enemy >= 0 {
 		contact.crate = -1
@@ -188,7 +209,6 @@ func (h *onlineHub) advanceDungeonProjectiles(room *onlineRoom, now time.Time) {
 	combat := room.combat
 	remaining := combat.projectiles[:0]
 	combatChanged := false
-	var damagedPlayers map[*onlinePlayer]struct{}
 	for _, projectile := range combat.projectiles {
 		traveled := min(projectile.reach, projectile.speed*now.Sub(projectile.started).Seconds())
 		if traveled <= projectile.traveled {
@@ -198,15 +218,12 @@ func (h *onlineHub) advanceDungeonProjectiles(room *onlineRoom, now time.Time) {
 		contact := room.findProjectileContact(projectile, traveled)
 		switch {
 		case contact.player != nil:
-			contact.player.combat.damage(projectile.damage, now)
+			contact.player.takeDungeonDamage(projectile.damage, projectile.from, now)
 			h.broadcastDungeonImpact(room, projectile, contact, now)
-			if damagedPlayers == nil {
-				damagedPlayers = make(map[*onlinePlayer]struct{})
-			}
-			damagedPlayers[contact.player] = struct{}{}
+			combatChanged = true
 			h.stopDefeatedDungeonPlayer(contact.player, now)
 		case contact.enemy >= 0:
-			combatChanged = room.damageEnemy(contact.enemy, projectile.damage) || combatChanged
+			combatChanged = room.damageEnemy(contact.enemy, projectile.damage, room.members[projectile.shooterID]) || combatChanged
 			h.broadcastDungeonImpact(room, projectile, contact, now)
 		case contact.crate >= 0:
 			h.broadcastDungeonImpact(room, projectile, contact, now)
@@ -218,20 +235,15 @@ func (h *onlineHub) advanceDungeonProjectiles(room *onlineRoom, now time.Time) {
 		case traveled < projectile.reach:
 			projectile.traveled = traveled
 			remaining = append(remaining, projectile)
-		case projectile.blockedByWall:
+		case projectile.blockedAtEnd:
 			h.broadcastDungeonImpact(room, projectile, contact, now)
 		}
 	}
 	clear(combat.projectiles[len(remaining):])
 	combat.projectiles = remaining
-	doorsChanged := (combatChanged || len(damagedPlayers) > 0) && room.refreshDungeonDoors()
-	if combatChanged || doorsChanged {
+	if combatChanged {
+		room.refreshDungeonDoors()
 		h.broadcastDungeonCombat(room, now)
-	} else if len(damagedPlayers) > 0 {
-		shared := combat.snapshot()
-		for player := range damagedPlayers {
-			player.sendCombat(shared, now)
-		}
 	}
 }
 

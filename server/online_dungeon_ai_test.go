@@ -100,11 +100,16 @@ func TestDungeonEnemyTracksThePlayerOnlyInsideItsRoom(t *testing.T) {
 	}
 
 	enemy.position = combatTileCenter(entered)
-	if damage := room.dungeonContactDamage(combatTileCenter(protocol.Tile{Column: 9, Row: 3})); damage != 0 {
-		t.Fatalf("enemy dealt %d contact damage through the threshold", damage)
+	if room.dungeonEnemyCanStrike(0, combatTileCenter(protocol.Tile{Column: 9, Row: 3})) {
+		t.Fatal("enemy could strike through the threshold")
 	}
-	if damage := room.dungeonContactDamage(enemy.position); damage != 14 {
-		t.Fatalf("enemy contact dealt %d damage inside the room on floor 3, want 14", damage)
+	setAITestPlayerTile(player, entered)
+	now := time.Now()
+	weapon, _ := protocol.EnemyMeleeWeapon(protocol.EnemySkeleton)
+	room.advanceDungeonMelee(now)
+	room.advanceDungeonMelee(now.Add(weapon.Windup))
+	if damage := protocol.MaxArmor - player.combat.vitals.Armor; damage != 14 {
+		t.Fatalf("enemy strike dealt %d damage inside the room on floor 3, want 14", damage)
 	}
 }
 
@@ -131,27 +136,117 @@ func TestDungeonArcherRequiresThePlayerToStayInsideItsRoom(t *testing.T) {
 	}
 }
 
-func TestDungeonMageStopsAtCastingDistance(t *testing.T) {
-	for _, kind := range []string{protocol.EnemyHealer, protocol.EnemyMeteorMage} {
-		t.Run(kind, func(t *testing.T) {
-			room, player := dungeonRangedAITestRoom(kind, nil)
-			room.dungeon.Rooms = []protocol.DungeonRoom{{Column: 2, Row: 1, Width: 20, Height: 6}}
-			room.setDungeonCombat(room.dungeon)
-			playerTile := protocol.Tile{Column: 16, Row: 3}
-			setAITestPlayerTile(player, playerTile)
-			for range 25 {
-				room.advanceDungeonEnemies(dungeonCombatInterval)
-			}
-			enemy := room.combat.enemies[0]
-			distance := combatTileCenter(playerTile).x - enemy.position.x
-			want := float64(protocol.DungeonMageRange - protocol.TileSize/2)
-			if enemy.moving || math.Abs(distance-want) > 0.01 {
-				t.Fatalf("mage stopped at %.2f pixels, want %.2f", distance, want)
-			}
-			if damage := room.dungeonContactDamage(enemy.position); damage != 0 {
-				t.Fatalf("mage dealt %d contact damage", damage)
-			}
-		})
+func TestDungeonMeteorMageStopsAtCastingDistance(t *testing.T) {
+	room, player := dungeonRangedAITestRoom(protocol.EnemyMeteorMage, nil)
+	room.dungeon.Rooms = []protocol.DungeonRoom{{Column: 2, Row: 1, Width: 20, Height: 6}}
+	room.setDungeonCombat(room.dungeon)
+	playerTile := protocol.Tile{Column: 16, Row: 3}
+	setAITestPlayerTile(player, playerTile)
+	for range 25 {
+		room.advanceDungeonEnemies(dungeonCombatInterval)
+	}
+	enemy := room.combat.enemies[0]
+	distance := combatTileCenter(playerTile).x - enemy.position.x
+	want := float64(protocol.DungeonMageRange - protocol.TileSize/2)
+	if enemy.moving || math.Abs(distance-want) > 0.01 {
+		t.Fatalf("mage stopped at %.2f pixels, want %.2f", distance, want)
+	}
+	if room.dungeonEnemyCanStrike(0, enemy.position) {
+		t.Fatal("the mage could deal melee damage")
+	}
+}
+
+func TestDungeonHealerRetreatsBehindItsGuard(t *testing.T) {
+	room, player := dungeonSpellTestRoom([]protocol.EnemySpawn{
+		{Kind: protocol.EnemyHealer, Tile: protocol.Tile{Column: 5, Row: 5}},
+		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 7, Row: 5}},
+	})
+	setAITestPlayerTile(player, protocol.Tile{Column: 4, Row: 5})
+	healer, guard := &room.combat.enemies[0], &room.combat.enemies[1]
+	start := healer.position.x
+	for range 20 {
+		room.advanceDungeonEnemies(dungeonCombatInterval)
+	}
+	gap := healer.position.x - guard.position.x
+	if healer.position.x <= start || gap < protocol.TileSize || gap > protocol.DungeonHealRadius || healer.moving {
+		t.Fatalf("healer did not settle behind its guard within healing range: healer %.1f, guard %.1f", healer.position.x, guard.position.x)
+	}
+	room.combat.enemyHP[1] = 0
+	setAITestPlayerTile(player, enemyTile(healer.position))
+	startPosition := healer.position
+	if !room.advanceDungeonEnemies(dungeonCombatInterval) || healer.position == startPosition {
+		t.Fatal("an unguarded healer did not retreat from a nearby player")
+	}
+}
+
+func TestDungeonHealerWithdrawsFromMeleeReachEvenBehindGuard(t *testing.T) {
+	room, player := dungeonSpellTestRoom([]protocol.EnemySpawn{
+		{Kind: protocol.EnemyHealer, Tile: protocol.Tile{Column: 7, Row: 5}},
+		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 6, Row: 5}},
+	})
+	room.dungeon.Rooms = []protocol.DungeonRoom{{Column: 2, Row: 1, Width: 15, Height: 9}}
+	room.setDungeonCombat(room.dungeon)
+	playerTile := protocol.Tile{Column: 4, Row: 5}
+	setAITestPlayerTile(player, playerTile)
+	attacker := combatTileCenter(playerTile)
+	healer, guard := &room.combat.enemies[0], &room.combat.enemies[1]
+	start := healer.position
+	spear, _ := protocol.Weapon(protocol.ItemSpear)
+	spear.Damage = 1
+	initialHP := room.combat.enemyHP[0]
+	room.dungeonMelee(attacker, combatDirection(attacker, start), spear, player)
+	if room.combat.enemyHP[0] != initialHP-1 || !healerBehindGuard(start, attacker, []combatPoint{guard.position}) {
+		t.Fatal("the fixture must start within spear reach with an ally between the healer and player")
+	}
+
+	for range 28 {
+		room.advanceDungeonEnemies(dungeonCombatInterval)
+	}
+	if healer.moving || healer.position == start || !healerBehindGuard(healer.position, attacker, []combatPoint{guard.position}) {
+		t.Fatalf("healer did not settle behind its guard in healing range: healer %+v, guard %+v", healer.position, guard.position)
+	}
+	beforeStrike := room.combat.enemyHP[0]
+	room.dungeonMelee(attacker, combatDirection(attacker, healer.position), spear, player)
+	if room.combat.enemyHP[0] != beforeStrike {
+		t.Fatalf("spear still reaches the healer after it withdrew to %+v", healer.position)
+	}
+}
+
+func TestDungeonHealerFindsDryFallbackFromBlockedRetreat(t *testing.T) {
+	room, player := dungeonSpellTestRoom([]protocol.EnemySpawn{
+		{Kind: protocol.EnemyHealer, Tile: protocol.Tile{Column: 5, Row: 5}},
+		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 4, Row: 5}},
+	})
+	floor := room.dungeon
+	floor.Rooms = []protocol.DungeonRoom{{Column: 2, Row: 1, Width: 15, Height: 9}}
+	floor.Obstacles = []protocol.DungeonObstacle{
+		{Tile: protocol.Tile{Column: 6, Row: 4}, Kind: protocol.ObstacleWater},
+		{Tile: protocol.Tile{Column: 6, Row: 5}, Kind: protocol.ObstacleWater},
+		{Tile: protocol.Tile{Column: 6, Row: 6}, Kind: protocol.ObstacleWater},
+		{Tile: protocol.Tile{Column: 8, Row: 3}, Kind: protocol.ObstacleSpikes},
+	}
+	room.setDungeonCombat(floor)
+	// This player is on the room perimeter, but away from its doorway and able to attack.
+	setAITestPlayerTile(player, protocol.Tile{Column: 2, Row: 5})
+	other := &onlinePlayer{id: "other", room: room, session: &onlineSession{}}
+	other.combat.vitals = protocol.DefaultVitals()
+	setAITestPlayerTile(other, protocol.Tile{Column: 15, Row: 5})
+	room.members[other.id] = other
+	healer := &room.combat.enemies[0]
+	start := healer.position
+	for range 50 {
+		healer.pathLen = 0
+		room.moveDungeonEnemy(healer, protocol.EnemyHealer, room.dungeonEnemyTargets(), make(map[enemyRouteKey][]uint8), dungeonCombatInterval)
+		if !room.enemyAllowsTile(healer.home, enemyTile(healer.position)) {
+			t.Fatalf("retreat left the room interior or crossed water at %+v", healer.position)
+		}
+	}
+	if healer.position == start || room.dungeonObstacleAt(enemyTile(healer.position)) != "" {
+		t.Fatalf("healer failed to find a dry fallback from %+v: settled at %+v", start, healer.position)
+	}
+	threats := room.healerThreatsInRoom(healer.home, room.dungeonEnemyTargets())
+	if len(threats) != 2 || !room.scoreHealerSpot(healer.home, healer.position, threats, nil, 0).safe {
+		t.Fatalf("healer position %+v is still exposed to the perimeter player or the other player", healer.position)
 	}
 }
 

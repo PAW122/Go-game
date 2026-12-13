@@ -65,6 +65,7 @@ type game struct {
 
 	inventoryOpen         bool
 	inventory             ui.Inventory
+	encyclopedia          encyclopedia
 	pause                 ui.PauseMenu
 	bindings              controls.Bindings
 	quit                  bool
@@ -76,15 +77,16 @@ type game struct {
 	dungeonFloor          *protocol.DungeonFloor
 	dungeonCrateIndex     []int
 	dungeonDoorIndex      []int
+	dungeonObstacles      []protocol.DungeonObstacleKind
+	dungeonGates          []dungeonGateRun
 	dungeonMap            dungeonMinimap
 	dungeonMapMode        minimapMode
 	dungeonShopOpen       bool
 	dungeonPauseRetry     time.Time
 	dungeonPauseRequest   bool
 	hotbarSlot            int
-	nextItemUse           time.Time
+	itemCooldown          hotbarCooldown
 	bowDrawStarted        time.Time
-	playerHurtUntil       time.Time
 	localLobby            *server.Lobby
 	dungeonEntryUntil     time.Time
 	waitingToEnterDungeon bool
@@ -106,6 +108,18 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 		name:     name,
 		joinMenu: ui.NewMultiplayerMenu(),
 	}
+	configPath := ""
+	if dir, err := os.UserConfigDir(); err == nil {
+		dir = filepath.Join(dir, "Go-game")
+		configPath = filepath.Join(dir, "settings.json")
+		book, loadErr := loadEncyclopedia(encyclopediaDirectory(dir, name))
+		if loadErr != nil {
+			log.Printf("read encyclopedia: %v", loadErr)
+		}
+		g.encyclopedia = book
+	} else {
+		log.Printf("player configuration: %v", err)
+	}
 	g.joinMenu.OnJoin = g.joinServer
 	g.joinMenu.OnDisconnect = func() {
 		leftRoom := g.onlineState.Room != ""
@@ -115,7 +129,10 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 		}
 	}
 	g.connect(address)
-	defer g.disconnect()
+	defer func() {
+		g.disconnect()
+		g.saveEncyclopedia()
+	}()
 
 	var err error
 	g.lobbyWorld, err = worldmap.Load("maps/lobby.map")
@@ -139,12 +156,6 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 	rl.SetExitKey(0)
 	rl.SetTargetFPS(60)
 
-	configPath := ""
-	if dir, err := os.UserConfigDir(); err == nil {
-		configPath = filepath.Join(dir, "Go-game", "settings.json")
-	} else {
-		log.Printf("player settings: %v", err)
-	}
 	initial, err := readPreferences(configPath)
 	if err != nil {
 		log.Printf("read player settings: %v", err)
@@ -168,6 +179,7 @@ func Run(address gameclient.OnlineAddress, name string, noMusic bool) error {
 
 	for !g.quit && !rl.WindowShouldClose() {
 		g.pollOnline()
+		g.syncHotbarCooldown()
 		g.input()
 		g.syncDungeonPause()
 		if g.zone == protocol.WorldPractice && !g.pause.IsOpen() && !g.inventoryOpen && !g.lobbyMenu.IsOpen() && !g.chatOpen {
@@ -223,7 +235,11 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 		}
 		g.pause.Draw(g.book, &g.bindings, &g.settings, &g.buttons, g.soloPaused(), func() { g.quit = true }, leave)
 	} else if g.inventoryOpen {
-		g.inventory.Draw(g.book, &g.buttons, &g.settings, &g.joinMenu)
+		var view ui.EncyclopediaView
+		if g.inventory.EncyclopediaActive() {
+			view = g.encyclopediaView()
+		}
+		g.inventory.Draw(g.book, &g.buttons, &g.settings, &g.joinMenu, view)
 	} else if g.lobbyMenu.IsOpen() {
 		g.lobbyMenu.Draw(g.book, &g.buttons, g.lobbyView())
 	} else {
@@ -252,6 +268,7 @@ func (g *game) render(remotePlayers []protocol.PlayerState) {
 		rl.DrawRectangle(10, fpsY, 112, 33, rl.NewColor(18, 30, 36, 235))
 		rl.DrawFPS(17, fpsY+6)
 	}
+	g.drawGameplayCursor()
 	rl.EndDrawing()
 }
 

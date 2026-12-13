@@ -12,6 +12,8 @@ import (
 
 var dungeonShopItems = [...]protocol.ItemKind{protocol.ItemHealingPotion, protocol.ItemSpear, protocol.ItemCrossbow}
 
+const elevatedChestRimHeight = 14
+
 func (g *game) nearbyDungeonFeature() (protocol.DungeonFeature, bool) {
 	if g.dungeonFloor == nil || g.onlineState.Combat == nil || g.dungeonPlayerDown() {
 		return protocol.DungeonFeature{}, false
@@ -65,6 +67,9 @@ func (g *game) drawDungeonFeaturePrompt() {
 	if feature.Kind == protocol.FeatureShop {
 		label = "[E] Trade with merchant"
 		center.Y -= 79
+		if g.elevatedDungeon() {
+			center.Y += 10
+		}
 	} else {
 		center.Y -= 28
 	}
@@ -176,17 +181,56 @@ func (g *game) drawDungeonShop() {
 	rl.DrawText("E to close    Esc for menu", x+16, y+208, 15, bright)
 }
 
-func (g *game) drawDungeonFeatures() {
-	for _, feature := range g.dungeonFloor.Features {
-		center := tileCenter(feature.Tile.Column, feature.Tile.Row)
-		if feature.Kind == protocol.FeatureShop {
+func (g *game) drawDungeonFeature(feature protocol.DungeonFeature, center rl.Vector2) {
+	if feature.Kind == protocol.FeatureShop {
+		if g.elevatedDungeon() {
+			g.drawElevatedShopStall(center)
+		} else {
 			g.drawDungeonShopStall(center)
-		} else if g.onlineState.Combat == nil || !g.onlineState.Combat.ChestOpened {
-			drawDungeonTreasure(center, false)
-		} else if !g.onlineState.Combat.ChestMimic {
-			drawOpenDungeonChest(center)
 		}
+		return
 	}
+	combat := g.onlineState.Combat
+	if g.elevatedDungeon() {
+		if combat == nil || !combat.ChestMimic {
+			drawElevatedDungeonChest(center, combat != nil && combat.ChestOpened)
+		}
+		return
+	}
+	if combat == nil || !combat.ChestOpened {
+		drawDungeonTreasure(center, false)
+	} else if !combat.ChestMimic {
+		drawOpenDungeonChest(center)
+	}
+}
+
+func drawElevatedDungeonChest(center rl.Vector2, open bool) {
+	base := dungeonPropFootprint(center, 9, 6)
+	rim := raiseDungeonFootprint(base, elevatedChestRimHeight)
+	dark := rl.NewColor(60, 33, 39, 255)
+	wood := rl.NewColor(150, 84, 48, 255)
+	gold := rl.NewColor(222, 169, 79, 255)
+	drawDungeonBox(base, rim, dark, rl.NewColor(115, 64, 46, 255), wood)
+	if open {
+		backA, backB := raiseDungeonPoint(rim[0], 16), raiseDungeonPoint(rim[1], 16)
+		drawDungeonQuad(rim[0], rim[1], backB, backA, wood)
+		rl.DrawLineEx(backA, backB, 2, gold)
+		rl.DrawLineEx(rim[0], rim[3], 1, gold)
+		rl.DrawLineEx(rim[1], rim[2], 1, gold)
+	} else {
+		lid := raiseDungeonFootprint(base, elevatedChestRimHeight+6)
+		drawDungeonBox(rim, lid, rl.NewColor(192, 117, 61, 255),
+			wood, rl.NewColor(178, 101, 57, 255))
+		rl.DrawLineEx(lid[0], lid[1], 1, gold)
+		rl.DrawLineEx(lid[0], lid[3], 1, gold)
+	}
+	rl.DrawLineEx(base[2], base[3], 1, dark)
+	rl.DrawLineEx(base[1], base[2], 1, dark)
+	rl.DrawLineEx(rim[1], rim[2], 1.5, gold)
+	rl.DrawLineEx(rim[2], rim[3], 1.5, gold)
+	latch := rl.Vector2Lerp(rim[2], rim[3], .5)
+	rl.DrawRectangle(int32(latch.X)-2, int32(latch.Y)-1, 4, 4, gold)
+	rl.DrawPixel(int32(latch.X), int32(latch.Y)+1, dark)
 }
 
 func drawDungeonTreasure(center rl.Vector2, mimic bool) {

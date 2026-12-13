@@ -3,6 +3,7 @@ package client
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"game/internal/protocol"
 
@@ -14,6 +15,29 @@ const (
 	combatHUDMargin = 18
 	combatIconSize  = 16
 )
+
+type hotbarCooldown struct {
+	item     protocol.ItemKind
+	started  time.Time
+	duration time.Duration
+}
+
+func (cooldown hotbarCooldown) progress(now time.Time) float32 {
+	if cooldown.duration <= 0 {
+		return 1
+	}
+	return min(1, max(0, float32(now.Sub(cooldown.started))/float32(cooldown.duration)))
+}
+
+func (g *game) syncHotbarCooldown() {
+	action := g.onlineState.WeaponActions[g.onlineState.ID]
+	if g.dungeonFloor == nil || action.At <= 0 || action.At <= g.itemCooldown.started.UnixMilli() {
+		return
+	}
+	if weapon, found := protocol.Weapon(action.Item); found {
+		g.itemCooldown = hotbarCooldown{item: action.Item, started: time.UnixMilli(action.At), duration: weapon.Cooldown}
+	}
+}
 
 func (g *game) combatVitals() protocol.Vitals {
 	if g.onlineState.Combat != nil {
@@ -64,6 +88,7 @@ func (g *game) drawCombatHUD() {
 	width := int32(len(loadout)*slotSize + (len(loadout)-1)*gap)
 	screenWidth, screenHeight := int32(rl.GetScreenWidth()), int32(rl.GetScreenHeight())
 	left, y := (screenWidth-width)/2, screenHeight-combatHUDMargin-slotSize
+	recovery := g.itemCooldown.progress(time.UnixMilli(g.dungeonClock()))
 
 	_, title := combatItemArt(loadout[selected])
 	titleWidth := rl.MeasureText(title, titleSize) + 22
@@ -78,8 +103,6 @@ func (g *game) drawCombatHUD() {
 			rl.DrawRectangle(x+1, y+1, slotSize-2, slotSize-2, rl.NewColor(52, 50, 62, 255))
 			rl.DrawRectangleLinesEx(rl.NewRectangle(float32(x), float32(y), slotSize, slotSize), 2, rl.NewColor(242, 197, 125, 255))
 		}
-		rl.DrawText(strconv.Itoa(slot+1), x+5, y+4, 14, rl.NewColor(186, 183, 199, 255))
-
 		center := rl.NewVector2(float32(x)+slotSize/2, float32(y)+slotSize/2+2)
 		sprite, _ := combatItemArt(item)
 		tint := rl.White
@@ -91,6 +114,10 @@ func (g *game) drawCombatHUD() {
 		} else {
 			drawDungeonShopWeapon(item, center, 21, -25)
 		}
+		if recovery < 1 && item != "" && (item == g.itemCooldown.item || slot == selected) {
+			drawHotbarRecovery(x, y, slotSize, recovery)
+		}
+		rl.DrawText(strconv.Itoa(slot+1), x+5, y+4, 14, rl.NewColor(186, 183, 199, 255))
 		if item == protocol.ItemHealingPotion {
 			count := strconv.Itoa(potions)
 			const countSize = 14
@@ -99,6 +126,21 @@ func (g *game) drawCombatHUD() {
 			rl.DrawRectangle(countX-2, y+slotSize-16, countWidth+4, 14, rl.NewColor(22, 21, 32, 255))
 			rl.DrawText(count, countX, y+slotSize-16, countSize, rl.NewColor(250, 231, 195, 255))
 		}
+	}
+}
+
+func drawHotbarRecovery(x, y, size int32, progress float32) {
+	const inset, barHeight = 3, 2
+	width := size - 2*inset
+	remaining := int32(float32(width) * (1 - progress))
+	if remaining > 0 {
+		rl.DrawRectangle(x+inset, y+inset, width, remaining, rl.NewColor(13, 14, 23, 150))
+	}
+	barY := y + size - barHeight - 1
+	rl.DrawRectangle(x+inset, barY, width, barHeight, rl.NewColor(16, 16, 24, 230))
+	filled := int32(float32(width) * progress)
+	if filled > 0 {
+		rl.DrawRectangle(x+inset, barY, filled, barHeight, rl.NewColor(110, 211, 199, 255))
 	}
 }
 

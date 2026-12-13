@@ -12,7 +12,7 @@ const (
 	dungeonCoinPickupRadius = 7
 )
 
-func (r *onlineRoom) damageEnemy(index, damage int) bool {
+func (r *onlineRoom) damageEnemy(index, damage int, attacker *onlinePlayer) bool {
 	hp := r.combat.enemyHP[index]
 	if hp == 0 || damage <= 0 {
 		return false
@@ -20,20 +20,23 @@ func (r *onlineRoom) damageEnemy(index, damage int) bool {
 	remaining := max(0, hp-damage)
 	if remaining == 0 {
 		r.dropDungeonCoins(index, r.enemyPosition(index))
+		if attacker != nil && attacker.room == r {
+			attacker.discoveries.AddEnemy(r.dungeon.Enemies[index].Kind)
+		}
 	}
 	r.combat.enemyHP[index] = remaining
 	return true
 }
 
 func (r *onlineRoom) dropDungeonCoins(index int, position combatPoint) {
-	if !r.dungeonPositionWalkable(float32(position.x), float32(position.y)) {
+	if !r.dungeonGroundPositionWalkable(float32(position.x), float32(position.y)) {
 		position = combatTileCenter(r.dungeon.Enemies[index].Tile)
 	}
 	offsets := [...]combatPoint{{x: -6}, {x: 6}, {y: -6}, {y: 6}}
 	for i := 0; i < 2+index%3; i++ {
 		offset := offsets[(i+index)%len(offsets)]
 		x, y := float32(position.x+offset.x), float32(position.y+offset.y)
-		if !r.dungeonPositionWalkable(x, y) {
+		if !r.dungeonGroundPositionWalkable(x, y) {
 			x, y = float32(position.x), float32(position.y)
 		}
 		r.combat.coins = append(r.combat.coins, protocol.DungeonCoin{

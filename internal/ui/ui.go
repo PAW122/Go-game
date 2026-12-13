@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	itemsPage       = 2
-	multiplayerPage = 6
+	itemsPage        = 2
+	multiplayerPage  = 6
+	encyclopediaPage = 7
 )
 
 var bookOrigins = [...]rl.Vector2{
@@ -24,7 +25,8 @@ var bookOrigins = [...]rl.Vector2{
 }
 
 type Inventory struct {
-	page int
+	page         int
+	encyclopedia encyclopediaBrowser
 }
 
 func DrawHealth(assets *assetsmanager.AssetsManager, stats types.PlayerObj, cam rl.Camera2D) {
@@ -41,10 +43,17 @@ func (inventory *Inventory) MultiplayerActive() bool {
 	return inventory.page == multiplayerPage
 }
 
-func (inventory *Inventory) Draw(texture rl.Texture2D, buttons *types.ButtonList, settings *types.Settings, multiplayer *MultiplayerMenu) {
+func (inventory *Inventory) EncyclopediaActive() bool {
+	return inventory.page == encyclopediaPage
+}
+
+func (inventory *Inventory) Draw(texture rl.Texture2D, buttons *types.ButtonList, settings *types.Settings, multiplayer *MultiplayerMenu, view EncyclopediaView) {
 	origin := blankBookOrigin
-	if !inventory.MultiplayerActive() {
+	if inventory.page < len(bookOrigins) {
 		origin = bookOrigins[inventory.page]
+	}
+	if inventory.EncyclopediaActive() {
+		rl.DrawRectangle(0, 0, int32(rl.GetScreenWidth()), int32(rl.GetScreenHeight()), pauseShade)
 	}
 	book := drawBook(texture, origin, bookWidth)
 
@@ -77,5 +86,14 @@ func (inventory *Inventory) Draw(texture rl.Texture2D, buttons *types.ButtonList
 		multiplayer.draw(book, buttons)
 	case itemsPage:
 		drawItemsPage(texture, book, buttons, settings)
+	case encyclopediaPage:
+		inventory.encyclopedia.draw(book, buttons, view)
 	}
+	*buttons = append(*buttons, types.Button{
+		Rect: drawEncyclopediaTab(book, inventory.EncyclopediaActive()),
+		Action: func() {
+			inventory.page = encyclopediaPage
+			multiplayer.Blur()
+		},
+	})
 }

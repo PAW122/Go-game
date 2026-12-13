@@ -58,6 +58,17 @@ func (g *game) drawDungeonMinimap() int32 {
 			float32(run.end-run.start)*scale, scale,
 		), stone)
 	}
+	for _, obstacle := range floor.Obstacles {
+		if !g.dungeonMap.discovered(obstacle.Tile) {
+			continue
+		}
+		ink := rl.NewColor(203, 151, 100, 255)
+		if obstacle.Kind == protocol.ObstacleWater {
+			ink = rl.NewColor(85, 173, 194, 255)
+		}
+		point := rl.NewRectangle(left+float32(obstacle.Tile.Column)*scale, top+float32(obstacle.Tile.Row)*scale, scale, scale)
+		rl.DrawRectangleRec(point, tint(ink))
+	}
 
 	outline := tint(rl.NewColor(13, 16, 24, 255))
 	if g.dungeonMap.discovered(floor.Exit) {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"game/internal/dungeon"
+	"game/internal/gameclient"
 	"game/internal/protocol"
 )
 
@@ -24,5 +25,31 @@ func TestDungeonSpawnFitsDefaultMultiplayerLobby(t *testing.T) {
 			}
 			occupied[tile] = true
 		}
+	}
+}
+
+func TestDungeonWaterBlocksMovementButNotShotsOrGhosts(t *testing.T) {
+	water, spikes := protocol.Tile{Column: 3, Row: 2}, protocol.Tile{Column: 1, Row: 2}
+	floor := &protocol.DungeonFloor{
+		Level: 1, Width: 5, Height: 5, Tiles: ".........................",
+		Spawn: protocol.Tile{}, Exit: protocol.Tile{Column: 4, Row: 4},
+		Obstacles: []protocol.DungeonObstacle{
+			{Tile: water, Kind: protocol.ObstacleWater}, {Tile: spikes, Kind: protocol.ObstacleSpikes},
+		},
+	}
+	g := game{onlineState: gameclient.OnlineSnapshot{Combat: &protocol.DungeonCombat{Vitals: protocol.DefaultVitals()}}}
+	g.enterDungeon(protocol.DungeonWorld(1), floor)
+	channel := tileCenter(water.Column, water.Row)
+	trap := tileCenter(spikes.Column, spikes.Row)
+	if g.canMoveTo(channel.X, channel.Y) || !g.worldUnobstructed(channel.X, channel.Y) || !g.canMoveTo(trap.X, trap.Y) {
+		t.Fatal("water should block feet, and both obstacles should allow aim over them")
+	}
+	g.onlineState.Combat.Vitals.HP = 0
+	if !g.canMoveTo(channel.X, channel.Y) {
+		t.Fatal("the ghost could not fly over the channel")
+	}
+	g.enterWorld(protocol.WorldLobby)
+	if g.dungeonObstacleAt(water) != "" {
+		t.Fatal("the previous floor's obstacles stayed in the lobby")
 	}
 }

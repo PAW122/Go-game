@@ -43,7 +43,11 @@ func (r *onlineRoom) damageCrate(index, damage int) bool {
 }
 
 func (r *onlineRoom) dungeonWalkable(tile protocol.Tile) bool {
-	return r.dungeon != nil && r.dungeon.Walkable(tile) && r.crateAt(tile) < 0 && !r.dungeonDoorClosed(tile)
+	return r.dungeonWalkableWithoutCrates(tile) && r.crateAt(tile) < 0
+}
+
+func (r *onlineRoom) dungeonWalkableWithoutCrates(tile protocol.Tile) bool {
+	return r.dungeon != nil && r.dungeon.Walkable(tile) && !r.dungeonDoorClosed(tile)
 }
 
 func (r *onlineRoom) dungeonPositionWalkable(x, y float32) bool {

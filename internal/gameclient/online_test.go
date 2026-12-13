@@ -368,20 +368,23 @@ func TestSoloOnlineClientLoadsDungeonAndKeepsItsEncounterGate(t *testing.T) {
 		first.World != protocol.DungeonWorld(1) || !first.Dungeon.Valid() {
 		t.Fatal("the initial dungeon snapshot did not include a valid classic floor and owned room")
 	}
-	if len(first.Dungeon.Rooms) == 0 || len(first.Dungeon.Enemies) == 0 || len(first.Dungeon.Doors) == 0 {
-		t.Fatal("the initial dungeon snapshot did not include rooms, enemies and encounter doors")
+	if len(first.Dungeon.Rooms) == 0 || len(first.Dungeon.Enemies) == 0 || len(first.Dungeon.Doors) == 0 || len(first.Dungeon.Obstacles) == 0 {
+		t.Fatal("the initial dungeon snapshot did not include rooms, enemies, encounter doors and obstacles")
 	}
 	if !first.Combat.Valid(first.Dungeon) || first.Combat.Vitals != protocol.DefaultVitals() {
 		t.Fatal("the run did not start with the correct combat state")
 	}
 	firstRoom := first.Dungeon.Rooms[0]
 	firstEnemy := first.Dungeon.Enemies[0]
+	firstObstacle := first.Dungeon.Obstacles[0]
 	first.Dungeon.Tiles = ""
 	first.Dungeon.Rooms[0] = protocol.DungeonRoom{}
 	first.Dungeon.Enemies[0] = protocol.EnemySpawn{}
+	first.Dungeon.Obstacles[0] = protocol.DungeonObstacle{}
 	if floor := session.Snapshot().Dungeon; !floor.Valid() ||
 		len(floor.Rooms) == 0 || floor.Rooms[0] != firstRoom ||
-		len(floor.Enemies) == 0 || floor.Enemies[0] != firstEnemy {
+		len(floor.Enemies) == 0 || floor.Enemies[0] != firstEnemy ||
+		len(floor.Obstacles) == 0 || floor.Obstacles[0] != firstObstacle {
 		t.Fatal("editing the snapshot changed the active floor")
 	}
 	if !session.Chat("Ready to descend") {
@@ -448,7 +451,12 @@ func TestSoloOnlineClientLoadsDungeonAndKeepsItsEncounterGate(t *testing.T) {
 
 func waitForOnlineState(t *testing.T, session *Online, ready func(OnlineSnapshot) bool) OnlineSnapshot {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	return waitForOnlineStateWithin(t, session, 3*time.Second, ready)
+}
+
+func waitForOnlineStateWithin(t *testing.T, session *Online, timeout time.Duration, ready func(OnlineSnapshot) bool) OnlineSnapshot {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for {
 		snapshot := session.Snapshot()
 		if ready(snapshot) {

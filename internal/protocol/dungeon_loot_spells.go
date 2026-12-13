@@ -30,7 +30,7 @@ const (
 	DungeonMageRange          = 10 * TileSize
 	DungeonHealRadius         = 5 * TileSize
 	DungeonMeteorRadius       = 2 * TileSize
-	DungeonHealEffectMillis   = 450
+	DungeonHealEffectMillis   = 700
 	DungeonMeteorEffectMillis = 350
 	DungeonMeteorWindup       = 1100 * time.Millisecond
 	maxDungeonSpells          = 2 * MaxDungeonEnemies
@@ -44,10 +44,11 @@ const (
 )
 
 type DungeonSpell struct {
-	Kind DungeonSpellKind `json:"kind"`
-	X    float32          `json:"x"`
-	Y    float32          `json:"y"`
-	At   int64            `json:"at"` // Unix milliseconds at which the spell takes effect.
+	Kind    DungeonSpellKind `json:"kind"`
+	X       float32          `json:"x"`
+	Y       float32          `json:"y"`
+	At      int64            `json:"at"`                // Unix milliseconds at which the spell takes effect.
+	Targets []int            `json:"targets,omitempty"` // Enemy indices whose HP this cast restored.
 }
 
 func IsDungeonMage(kind string) bool {
@@ -90,6 +91,19 @@ func (combat *DungeonCombat) validDropsAndSpells(floor *DungeonFloor) bool {
 		if (spell.Kind != SpellHeal && spell.Kind != SpellMeteor) || spell.At <= 0 ||
 			!dungeonWalkablePoint(floor, spell.X, spell.Y) {
 			return false
+		}
+		if len(spell.Targets) == 0 {
+			continue
+		}
+		if spell.Kind != SpellHeal || len(spell.Targets) > len(floor.Enemies) {
+			return false
+		}
+		var healed [MaxDungeonEnemies]bool
+		for _, target := range spell.Targets {
+			if target < 0 || target >= len(floor.Enemies) || target >= len(healed) || healed[target] {
+				return false
+			}
+			healed[target] = true
 		}
 	}
 	return true

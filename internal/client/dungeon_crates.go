@@ -21,37 +21,31 @@ func (g *game) dungeonCrateBlocks(column, row int) bool {
 	return index > 0 && g.dungeonCrateHP(index-1) > 0
 }
 
-func (g *game) drawDungeonCrates() {
-	topLeft, bottomRight := g.dungeonViewport()
-	for index, tile := range g.dungeonFloor.Crates {
-		hp := g.dungeonCrateHP(index)
-		x, y := int32(tile.Column*tileSize), int32(tile.Row*tileSize)
-		if hp <= 0 || float32(x+tileSize) < topLeft.X || float32(x) > bottomRight.X ||
-			float32(y+tileSize) < topLeft.Y || float32(y) > bottomRight.Y {
-			continue
-		}
-		drawDungeonCrate(x, y, hp)
+func drawElevatedDungeonCrate(center rl.Vector2, hp int) {
+	const crateHeight = 14
+	base := dungeonPropFootprint(center, 7, 7)
+	lid := raiseDungeonFootprint(base, crateHeight)
+	outline := rl.NewColor(57, 34, 37, 255)
+	highlight := rl.NewColor(206, 132, 75, 255)
+	drawDungeonBox(base, lid, rl.NewColor(178, 113, 69, 255),
+		rl.NewColor(110, 63, 49, 255), rl.NewColor(147, 84, 55, 255))
+	for side := 1; side <= 2; side++ {
+		rl.DrawLineEx(base[side], base[side+1], 1, outline)
+		rl.DrawLineEx(lid[side], base[side], 1, outline)
+		rl.DrawLineEx(raiseDungeonPoint(base[side], 6), raiseDungeonPoint(base[side+1], 6), 1, outline)
+		rl.DrawLineEx(raiseDungeonPoint(base[side], 2), raiseDungeonPoint(base[side+1], 11), 2, highlight)
 	}
-}
-
-func drawDungeonCrate(x, y int32, hp int) {
-	outline := rl.NewColor(55, 37, 36, 255)
-	wood := rl.NewColor(132, 83, 53, 255)
-	trim := rl.NewColor(183, 120, 67, 255)
-	rl.DrawRectangle(x, y, tileSize, tileSize, outline)
-	rl.DrawRectangle(x+1, y+1, tileSize-2, tileSize-2, trim)
-	rl.DrawRectangle(x+3, y+3, tileSize-6, tileSize-6, wood)
-	rl.DrawRectangle(x+3, y+7, tileSize-6, 1, rl.NewColor(98, 60, 45, 255))
-	rl.DrawLineEx(rl.NewVector2(float32(x+3), float32(y+12)), rl.NewVector2(float32(x+12), float32(y+3)), 2, trim)
-	for _, dx := range [...]int32{2, 13} {
-		rl.DrawPixel(x+dx, y+2, outline)
-		rl.DrawPixel(x+dx, y+13, outline)
+	rl.DrawLineEx(lid[3], base[3], 1, outline)
+	for index, point := range lid {
+		rl.DrawLineEx(point, lid[(index+1)%len(lid)], 1.4, highlight)
 	}
+	rl.DrawLineEx(rl.Vector2Lerp(lid[0], lid[1], .58), rl.Vector2Lerp(lid[3], lid[2], .58), 1, outline)
 	if hp < protocol.CrateMaxHP {
-		rl.DrawLine(x+9, y+3, x+7, y+7, outline)
-		rl.DrawLine(x+7, y+7, x+10, y+9, outline)
+		from := rl.Vector2Lerp(lid[2], lid[1], .35)
+		middle := rl.Vector2Lerp(lid[2], base[1], .45)
+		rl.DrawLineEx(from, middle, 1.5, outline)
 		if hp <= protocol.CrateMaxHP/2 {
-			rl.DrawLine(x+10, y+9, x+8, y+13, outline)
+			rl.DrawLineEx(middle, rl.Vector2Lerp(lid[2], base[2], .68), 1.5, outline)
 		}
 	}
 }

@@ -1,8 +1,6 @@
 package client
 
 import (
-	"math"
-
 	"game/internal/protocol"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -15,14 +13,14 @@ func (g *game) drawDungeonProjectiles() {
 		if age >= projectile.FlightMillis {
 			continue
 		}
-		dx, dy := projectile.ToX-projectile.FromX, projectile.ToY-projectile.FromY
-		distance := float32(math.Hypot(float64(dx), float64(dy)))
-		if distance == 0 {
+		from := g.renderDungeonWeaponPoint(rl.NewVector2(projectile.FromX, projectile.FromY))
+		to := g.renderDungeonWeaponPoint(rl.NewVector2(projectile.ToX, projectile.ToY))
+		if from == to {
 			continue
 		}
-		direction := rl.NewVector2(dx/distance, dy/distance)
+		direction := rl.Vector2Normalize(rl.Vector2Subtract(to, from))
 		progress := float32(age) / float32(projectile.FlightMillis)
-		position := rl.NewVector2(projectile.FromX+dx*progress, projectile.FromY+dy*progress)
+		position := rl.Vector2Lerp(from, to, progress)
 		switch projectile.Item {
 		case protocol.ItemBow, protocol.ItemCrossbow:
 			drawFlyingArrow(position, direction, projectile.Hostile)
@@ -33,7 +31,7 @@ func (g *game) drawDungeonProjectiles() {
 		}
 	}
 	for _, impact := range g.onlineState.Impacts {
-		drawProjectileImpact(impact, now)
+		g.drawProjectileImpact(impact, now)
 	}
 }
 
@@ -97,7 +95,7 @@ func drawFlyingBullet(tip, direction rl.Vector2, item protocol.ItemKind, hostile
 	rl.DrawCircleV(nose, radius-0.5, highlight)
 }
 
-func drawProjectileImpact(impact protocol.DungeonImpact, now int64) {
+func (g *game) drawProjectileImpact(impact protocol.DungeonImpact, now int64) {
 	const lifetime = 145
 	age := max(int64(0), now-impact.ServerTime)
 	if age >= lifetime {
@@ -105,7 +103,7 @@ func drawProjectileImpact(impact protocol.DungeonImpact, now int64) {
 	}
 	progress := float32(age) / lifetime
 	fade := uint8((1 - progress) * 255)
-	center := rl.NewVector2(impact.X, impact.Y)
+	center := g.renderDungeonWeaponPoint(rl.NewVector2(impact.X, impact.Y))
 	ink := rl.NewColor(247, 204, 129, fade)
 	switch {
 	case impact.Player:

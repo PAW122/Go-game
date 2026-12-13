@@ -26,6 +26,7 @@ type dungeonEnemy struct {
 	path        [protocol.MaxEnemyPath]protocol.Tile
 	pathLen     int
 	aim         dungeonRangedAim
+	melee       dungeonEnemyMelee
 	nextShot    time.Time
 }
 
@@ -86,7 +87,7 @@ func (r *onlineRoom) advanceDungeonEnemies(elapsed time.Duration) bool {
 		wasMoving, previousPath, previousPathLen := enemy.moving, enemy.path, enemy.pathLen
 		enemy.moving = false
 		enemy.pathLen = 0
-		if r.combat.enemyHP[i] > 0 {
+		if r.combat.enemyHP[i] > 0 && enemy.melee.startedAt.IsZero() {
 			enemy.moving = r.moveDungeonEnemy(enemy, r.dungeon.Enemies[i].Kind, targets, routes, elapsed)
 		}
 		changed = changed || enemy.moving || wasMoving != enemy.moving ||
@@ -98,7 +99,15 @@ func (r *onlineRoom) advanceDungeonEnemies(elapsed time.Duration) bool {
 func (r *onlineRoom) moveDungeonEnemy(enemy *dungeonEnemy, kind string, targets []dungeonEnemyTarget,
 	routes map[enemyRouteKey][]uint8, elapsed time.Duration,
 ) bool {
-	player, visible := r.nearestVisibleEnemyTarget(enemy.position, targets, enemySightRange, enemy.home)
+	var healerThreats []combatPoint
+	var player dungeonEnemyTarget
+	var visible bool
+	if kind == protocol.EnemyHealer {
+		healerThreats = r.healerThreatsInRoom(enemy.home, targets)
+		visible = len(healerThreats) > 0
+	} else {
+		player, visible = r.nearestVisibleEnemyTarget(enemy.position, targets, enemySightRange, enemy.home)
+	}
 	speed, contactDistance := 56.0, 20.0
 	if kind == protocol.EnemyMimic {
 		speed, contactDistance = 99, 18
@@ -128,7 +137,11 @@ func (r *onlineRoom) moveDungeonEnemy(enemy *dungeonEnemy, kind string, targets 
 		}
 		destination = player.position
 		stopDistance = contactDistance
-		if _, ranged := protocol.EnemyRangedWeapon(kind); ranged {
+		if kind == protocol.EnemyHealer {
+			destination = r.dungeonHealerDestination(enemy, healerThreats)
+			enemy.lastSeen = destination
+			stopDistance = 0
+		} else if _, ranged := protocol.EnemyRangedWeapon(kind); ranged {
 			if _, clear := r.enemyShotOrigin(enemy.position, player.position); !clear {
 				stopDistance = 0
 			}
@@ -351,7 +364,8 @@ func (r *onlineRoom) dungeonTargetInRoom(home int, position combatPoint) bool {
 }
 
 func (r *onlineRoom) enemyAllowsTile(home int, tile protocol.Tile) bool {
-	return (home < 0 || enemyRoomInterior(r.dungeon.Rooms[home]).Contains(tile)) && r.dungeonWalkable(tile)
+	return (home < 0 || enemyRoomInterior(r.dungeon.Rooms[home]).Contains(tile)) &&
+		r.dungeonWalkable(tile) && r.dungeonObstacleAt(tile) != protocol.ObstacleWater
 }
 
 func (r *onlineRoom) enemyGoal(home int, target combatPoint) (combatPoint, bool) {

@@ -14,6 +14,7 @@ func TestOnlineDungeonCoinsSyncPickupAndCarryToNextFloor(t *testing.T) {
 	guest, peer := onlineConnect(t, address, "Jan", "")
 	joined := onlineJoinRoom(t, host, identity.ID, guest, peer.ID)
 	floor := dungeonDoorTestRoom().dungeon
+	floor.Doors = nil
 	hub.mu.Lock()
 	hub.switchRoomWorld(hub.players[identity.ID].room, protocol.DungeonWorld(1), floor)
 	hub.mu.Unlock()
@@ -31,11 +32,16 @@ func TestOnlineDungeonCoinsSyncPickupAndCarryToNextFloor(t *testing.T) {
 	coinDrop := func(message protocol.Message) bool {
 		return message.Action == protocol.ActionDungeonCombat && message.Combat != nil && len(message.Combat.CoinDrops) == 2
 	}
-	hostDrop := readOnlineUntil(t, host, coinDrop).Combat
-	guestDrop := readOnlineUntil(t, guest, coinDrop).Combat
+	hostKill := readOnlineUntil(t, host, coinDrop)
+	guestKill := readOnlineUntil(t, guest, coinDrop)
+	hostDrop, guestDrop := hostKill.Combat, guestKill.Combat
 	if !hostDrop.Valid(floor) || !guestDrop.Valid(floor) || !slices.Equal(hostDrop.CoinDrops, guestDrop.CoinDrops) ||
 		hostDrop.EnemyHP[0] != 0 || hostDrop.Coins != 0 || guestDrop.Coins != 0 {
 		t.Fatal("the two players did not receive the same unclaimed drop after the kill")
+	}
+	if !hostKill.Discoveries.Valid() || !guestKill.Discoveries.Valid() ||
+		!slices.Equal(hostKill.Discoveries.Enemies, []string{floor.Enemies[0].Kind}) || len(guestKill.Discoveries.Enemies) != 0 {
+		t.Fatalf("the host's melee kill was not private: host=%+v guest=%+v", hostKill.Discoveries, guestKill.Discoveries)
 	}
 
 	collector := combatTileCenter(protocol.Tile{Column: 4, Row: 3})
@@ -61,10 +67,15 @@ func TestOnlineDungeonCoinsSyncPickupAndCarryToNextFloor(t *testing.T) {
 	sendOnline(t, host, onlinePosition(joined.Room, first.World, float32(exit.x), float32(exit.y), true))
 	readOnlineAction(t, host, "animation")
 	sendOnline(t, host, protocol.Message{Action: "dungeon_next", Room: joined.Room, World: first.World})
-	hostNext := readDungeonFloor(t, host, 2).Combat
-	guestNext := readDungeonFloor(t, guest, 2).Combat
+	hostFloor := readDungeonFloor(t, host, 2)
+	guestFloor := readDungeonFloor(t, guest, 2)
+	hostNext, guestNext := hostFloor.Combat, guestFloor.Combat
 	if hostNext.Coins != 0 || guestNext.Coins != 2 || len(hostNext.CoinDrops) != 0 || len(guestNext.CoinDrops) != 0 {
 		t.Fatal("the new floor did not retain the players' personal coin totals")
+	}
+	if !hostFloor.Discoveries.Valid() || !guestFloor.Discoveries.Valid() ||
+		!slices.Equal(hostFloor.Discoveries.Enemies, hostKill.Discoveries.Enemies) || len(guestFloor.Discoveries.Enemies) != 0 {
+		t.Fatalf("the floor transition changed private discoveries: host=%+v guest=%+v", hostFloor.Discoveries, guestFloor.Discoveries)
 	}
 }
 
@@ -77,13 +88,13 @@ func TestDungeonEnemyDropsCoinsOnceAtDeathPosition(t *testing.T) {
 	wall := 2*floor.Width + 2
 	floor.Tiles = floor.Tiles[:wall] + "#" + floor.Tiles[wall+1:]
 
-	if !room.damageEnemy(0, 1) || len(room.combat.coins) != 0 {
+	if !room.damageEnemy(0, 1, nil) || len(room.combat.coins) != 0 {
 		t.Fatal("an injured enemy dropped coins")
 	}
-	if !room.damageEnemy(0, 100) || room.combat.enemyHP[0] != 0 || len(room.combat.coins) != 2 {
+	if !room.damageEnemy(0, 100, nil) || room.combat.enemyHP[0] != 0 || len(room.combat.coins) != 2 {
 		t.Fatalf("killing the enemy did not produce its two coins: %+v", room.combat.coins)
 	}
-	if room.damageEnemy(0, 100) || len(room.combat.coins) != 2 {
+	if room.damageEnemy(0, 100, nil) || len(room.combat.coins) != 2 {
 		t.Fatal("the same enemy dropped coins twice")
 	}
 	for index, coin := range room.combat.coins {

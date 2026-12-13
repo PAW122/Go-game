@@ -67,8 +67,10 @@ func (r *onlineRoom) crossesClosedDungeonRoom(previous protocol.PlayerState, x, 
 	if r.combat == nil || previous.ID == "" {
 		return false
 	}
-	from := dungeonPlayerTile(previous.X, previous.Y)
-	to := dungeonPlayerTile(x, y)
+	return r.separatedByClosedDungeonRoom(dungeonPlayerTile(previous.X, previous.Y), dungeonPlayerTile(x, y))
+}
+
+func (r *onlineRoom) separatedByClosedDungeonRoom(from, to protocol.Tile) bool {
 	if from == to {
 		return false
 	}
@@ -83,13 +85,34 @@ func (r *onlineRoom) crossesClosedDungeonRoom(previous protocol.PlayerState, x, 
 	return false
 }
 
-func (player *onlinePlayer) correctDungeonDoorPosition(now time.Time) {
+// Encounter boundaries block attacks while their gates remain traversable when open.
+func (r *onlineRoom) dungeonAttackRoom(tile protocol.Tile) int {
+	for _, encounter := range r.combat.doors.rooms {
+		if r.dungeon.Rooms[encounter.room].Contains(tile) {
+			return encounter.room
+		}
+	}
+	return -1
+}
+
+func (r *onlineRoom) dungeonAttackWalkable(room int, walkable func(protocol.Tile) bool) func(protocol.Tile) bool {
+	return func(tile protocol.Tile) bool {
+		return walkable(tile) && r.dungeonAttackCanReachTile(room, tile)
+	}
+}
+
+func (r *onlineRoom) dungeonAttackCanReachTile(room int, tile protocol.Tile) bool {
+	_, gate := r.combat.doors.byTile[tile]
+	return !gate && r.dungeonAttackRoom(tile) == room
+}
+
+func (player *onlinePlayer) correctDungeonPosition(now time.Time) {
 	const correctionInterval = 100 * time.Millisecond
 	position := player.position
-	if position.ID == "" || now.Sub(player.lastDoorCorrection) < correctionInterval {
+	if position.ID == "" || now.Sub(player.lastPositionCorrection) < correctionInterval {
 		return
 	}
-	player.lastDoorCorrection = now
+	player.lastPositionCorrection = now
 	player.send(protocol.Message{
 		Action: protocol.ActionDungeonPositionCorrected, Room: player.room.id, World: player.room.world,
 		ID: player.id, Seq: position.Seq, X: position.X, Y: position.Y, ServerTime: now.UnixMilli(),

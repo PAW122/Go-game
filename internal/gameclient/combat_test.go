@@ -41,16 +41,13 @@ func TestTwoOnlineClientsShareCombatThroughReconnect(t *testing.T) {
 	inDungeon := func(state OnlineSnapshot) bool { return state.Dungeon != nil && state.Combat != nil }
 	started := waitForOnlineState(t, host, inDungeon)
 	waitForOnlineState(t, guest, inDungeon)
-	targetIndex := 0
-	for index, enemy := range started.Dungeon.Enemies {
-		if enemy.Kind == protocol.EnemySkeleton {
-			targetIndex = index
-			break
-		}
+	targetIndex, room := reconnectCombatTarget(started)
+	if targetIndex < 0 {
+		t.Fatalf("dungeon seed %d has no active skeleton in a room without a healer", started.Dungeon.Seed)
 	}
 	enemy := started.Dungeon.Enemies[targetIndex]
 	weapon, _ := protocol.Weapon(protocol.ItemSword)
-	healthAfterHit := protocol.EnemyMaxHP(enemy.Kind) - weapon.Damage
+	healthAfterHit := started.Combat.EnemyHP[targetIndex] - weapon.Damage
 	tilePosition := func(tile protocol.Tile) (float32, float32) {
 		return float32(tile.Column*protocol.TileSize + protocol.TileSize/2),
 			float32(tile.Row*protocol.TileSize + protocol.TileSize/2)
@@ -64,10 +61,16 @@ func TestTwoOnlineClientsShareCombatThroughReconnect(t *testing.T) {
 		})
 	}
 	x, y := tilePosition(enemy.Tile)
-	// Enemy spawns reserve a clear 5×5 area. Its diagonal gives enough space
-	// to start outside the previous sword range while keeping a clear path.
+	// Enemy spawns reserve a clear 5×5 area. Look toward the room's edge from
+	// its interior so the diagonal starts away from perimeter gates.
 	const standOff = 2*protocol.TileSize + 6
-	fromX, fromY := x-standOff, y+standOff
+	fromX, fromY := x+standOff, y+standOff
+	if enemy.Tile.Column >= room.Column+room.Width/2 {
+		fromX = x - standOff
+	}
+	if enemy.Tile.Row >= room.Row+room.Height/2 {
+		fromY = y - standOff
+	}
 	moveHost(fromX, fromY)
 	if !host.UseDungeonItem(protocol.ItemSword, x, y) {
 		t.Fatal("could not queue a weapon use")
@@ -81,6 +84,11 @@ func TestTwoOnlineClientsShareCombatThroughReconnect(t *testing.T) {
 		t.Fatal("clients received different attack effects")
 	}
 	attack := hostHit.Attacks[0]
+	action := hostHit.WeaponActions[hostID]
+	if action != guestHit.WeaponActions[hostID] || action.Item != protocol.ItemSword ||
+		action.At != attack.ServerTime || action.DX*(x-fromX) <= 0 || action.DY*(y-fromY) <= 0 {
+		t.Fatalf("clients did not receive the same accepted weapon pose: %+v", action)
+	}
 	if attack.Item != protocol.ItemSword || attack.FromX != fromX || attack.FromY != fromY || len(attack.Sweep) < 3 {
 		t.Fatalf("expected the sword sweep at (%v, %v), got %+v", fromX, fromY, attack)
 	}
@@ -89,7 +97,7 @@ func TestTwoOnlineClientsShareCombatThroughReconnect(t *testing.T) {
 	}
 
 	moveHost(x, y)
-	wounded := waitForOnlineState(t, host, func(state OnlineSnapshot) bool {
+	wounded := waitForOnlineStateWithin(t, host, 6*time.Second, func(state OnlineSnapshot) bool {
 		return state.Combat.Vitals.Armor == 0 && state.Combat.Vitals.HP < protocol.MaxHP
 	})
 	if !host.UseDungeonItem(protocol.ItemHealingPotion, 0, 0) {
@@ -114,10 +122,28 @@ func TestTwoOnlineClientsShareCombatThroughReconnect(t *testing.T) {
 	}
 	resumed := waitForOnlineState(t, host, func(state OnlineSnapshot) bool { return state.RoomReady })
 	if resumed.ID != hostID || resumed.Room != started.Room ||
-		resumed.Combat.Vitals.Potions != healed.Combat.Vitals.Potions ||
-		!slices.Equal(resumed.Combat.EnemyHP, guestHit.Combat.EnemyHP) {
-		t.Fatal("reconnecting changed dungeon health or inventory")
+		resumed.Combat.Vitals.Potions != healed.Combat.Vitals.Potions {
+		t.Fatal("reconnecting changed the player's identity, room or inventory")
 	}
+	waitForOnlineState(t, guest, func(state OnlineSnapshot) bool {
+		return state.Combat != nil && slices.Equal(resumed.Combat.EnemyHP, state.Combat.EnemyHP)
+	})
+}
+
+func reconnectCombatTarget(state OnlineSnapshot) (int, protocol.DungeonRoom) {
+	for _, room := range state.Dungeon.Rooms {
+		if slices.ContainsFunc(state.Dungeon.Enemies, func(enemy protocol.EnemySpawn) bool {
+			return enemy.Kind == protocol.EnemyHealer && room.Contains(enemy.Tile)
+		}) {
+			continue
+		}
+		for index, enemy := range state.Dungeon.Enemies {
+			if enemy.Kind == protocol.EnemySkeleton && room.Contains(enemy.Tile) && state.Combat.EnemyHP[index] > 0 {
+				return index, room
+			}
+		}
+	}
+	return -1, protocol.DungeonRoom{}
 }
 
 func TestOnlineCombatUsesAndUpdatesOnlyCurrentFloor(t *testing.T) {
@@ -217,6 +243,49 @@ func TestOnlineCombatUsesAndUpdatesOnlyCurrentFloor(t *testing.T) {
 	if state.Dungeon.Level != 2 || state.Combat != nil || len(state.Attacks) != 0 ||
 		session.UseDungeonItem(protocol.ItemSword, 24, 24) || session.BeginDungeonBowDraw() {
 		t.Fatal("new floor without combat metadata kept stale combat state")
+	}
+}
+
+func TestOnlineSnapshotPreservesHealedEnemyTargets(t *testing.T) {
+	floor := &protocol.DungeonFloor{
+		Level: 1, Width: 7, Height: 5,
+		Tiles: "#######" + "#.....#" + "#.....#" + "#.....#" + "#######",
+		Spawn: protocol.Tile{Column: 1, Row: 1},
+		Exit:  protocol.Tile{Column: 5, Row: 3},
+		Enemies: []protocol.EnemySpawn{
+			{Tile: protocol.Tile{Column: 1, Row: 2}, Kind: protocol.EnemyHealer},
+			{Tile: protocol.Tile{Column: 2, Row: 2}, Kind: protocol.EnemySkeleton},
+			{Tile: protocol.Tile{Column: 3, Row: 2}, Kind: protocol.EnemySlime},
+			{Tile: protocol.Tile{Column: 4, Row: 2}, Kind: protocol.EnemyArcher},
+		},
+	}
+	now := time.Now()
+	room := protocol.Message{
+		Action: "room", Room: "room", World: protocol.DungeonWorld(1), Dungeon: floor,
+		Combat: &protocol.DungeonCombat{Vitals: protocol.DefaultVitals(), EnemyHP: []int{46, 25, 36, 25}},
+	}
+	session := Online{}
+	session.receive(room, now, time.Time{})
+	targets := []int{1, 3}
+	session.receive(protocol.Message{
+		Action: protocol.ActionDungeonCombat, Room: room.Room, World: room.World,
+		Combat: &protocol.DungeonCombat{
+			Vitals: protocol.DefaultVitals(), EnemyHP: []int{46, 37, 36, 37},
+			Spells: []protocol.DungeonSpell{{
+				Kind: protocol.SpellHeal, X: 24, Y: 40, At: now.UnixMilli(),
+				Targets: slices.Clone(targets),
+			}},
+		},
+	}, now, time.Time{})
+
+	combat := session.Snapshot().Combat
+	if combat == nil || len(combat.Spells) != 1 || combat.Spells[0].Kind != protocol.SpellHeal ||
+		!slices.Equal(combat.Spells[0].Targets, targets) {
+		t.Fatalf("snapshot did not receive the healed enemy indices %v: %+v", targets, combat)
+	}
+	combat.Spells[0].Targets[0] = 2
+	if got := session.Snapshot().Combat.Spells[0].Targets; !slices.Equal(got, targets) {
+		t.Fatalf("editing snapshot targets changed the next snapshot: got %v, want %v", got, targets)
 	}
 }
 

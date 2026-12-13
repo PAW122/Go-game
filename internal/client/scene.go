@@ -1,8 +1,9 @@
 package client
 
 import (
+	"cmp"
 	"math"
-	"strconv"
+	"slices"
 
 	"game/internal/protocol"
 	"game/internal/ui"
@@ -11,87 +12,39 @@ import (
 )
 
 func (g *game) drawScene(remotePlayers []protocol.PlayerState) {
-	if g.zone == protocol.WorldLobby {
-		g.drawOcean()
-	} else if g.dungeonFloor != nil {
-		g.drawDungeonTerrain()
-	}
-	for _, layer := range g.world.Layers {
-		for i, tile := range layer {
-			if tile == "00" {
-				continue
-			}
-			texture, size := g.grass, int32(tileSize)
-			switch tile[0] {
-			case 'c':
-				texture, size = g.chest, frameSize
-			case 'l':
-				texture = g.lobbyTerrain
-			}
-			sprite, _ := strconv.Atoi(tile[1:])
-			columns, rows := texture.Width/size, texture.Height/size
-			if sprite < 1 || sprite > int(columns*rows) {
-				continue
-			}
-
-			index := int32(sprite - 1)
-			source := rl.NewRectangle(float32(index%columns*size), float32(index/columns*size), float32(size), float32(size))
-			destination := rl.NewRectangle(float32(i%g.world.Width*tileSize), float32(i/g.world.Width*tileSize), tileSize, tileSize)
-			rl.DrawTexturePro(texture, source, destination, rl.Vector2{}, 0, rl.White)
-		}
-	}
-
-	g.drawStations()
 	if g.dungeonFloor != nil {
-		g.drawDungeonDoors()
-		g.drawDungeonCrates()
+		g.drawElevatedDungeonTerrain()
+		g.drawDungeonObstacles()
 		g.drawDungeonSpellGround()
-		g.drawDungeonCoins()
-		g.drawDungeonFeatures()
-		g.drawDungeonItemDrops()
 		if g.settings.ShowEnemyPaths {
 			g.drawDungeonEnemyPaths()
 		}
-		g.drawDungeonEnemies()
-	}
-	origin := rl.NewVector2(g.playerDest.Width/2, g.playerDest.Height/2)
-	if g.dungeonPlayerDown() {
-		drawDungeonGhost(rl.NewVector2(g.playerDest.X, g.playerDest.Y), g.dungeonClock())
-	} else {
-		playerTint := rl.White
-		if g.dungeonFloor != nil && g.dungeonClock() < g.playerHurtUntil.UnixMilli() {
-			playerTint = rl.NewColor(255, 119, 131, 255)
-		}
-		rl.DrawTexturePro(g.playerTexture, g.playerSrc, g.playerDest, origin, 0, playerTint)
-	}
-	if g.zone == protocol.WorldPractice {
-		g.drawHeldItem(protocol.ItemAxe)
-	} else if g.dungeonFloor != nil && !g.dungeonPlayerDown() {
-		g.drawHeldItem(g.onlineState.Combat.ActiveLoadout()[g.hotbarSlot])
-	}
-	for _, state := range remotePlayers {
-		if state.World != g.zone {
-			continue
-		}
-		if state.Ghost {
-			drawDungeonGhost(rl.NewVector2(state.X, state.Y), g.dungeonClock())
-			continue
-		}
-		frame := protocol.AnimationFrame(g.networkClock(), state.AnimationStart, state.Moving)
-		source := rl.NewRectangle(float32(frame*frameSize), float32(state.Direction*frameSize), frameSize, frameSize)
-		destination := rl.NewRectangle(state.X, state.Y, g.playerDest.Width, g.playerDest.Height)
-		rl.DrawTexturePro(g.playerTexture, source, destination, origin, 0, rl.White)
-	}
-	if g.dungeonFloor != nil {
 		g.drawDungeonAttacks()
+		g.drawElevatedDungeonObjects(remotePlayers)
 		g.drawDungeonProjectiles()
-		g.drawDungeonMeteors()
+		g.drawDungeonSpellAirborne()
+		return
+	}
+	g.drawElevatedOverworld(remotePlayers)
+}
+
+type elevatedSceneObject struct {
+	depth float32
+	draw  func()
+}
+
+func drawElevatedSceneObjects(objects []elevatedSceneObject) {
+	slices.SortStableFunc(objects, func(a, b elevatedSceneObject) int {
+		return cmp.Compare(a.depth, b.depth)
+	})
+	for _, object := range objects {
+		object.draw()
 	}
 }
 
 func (g *game) drawOcean() {
 	topLeft := rl.GetScreenToWorld2D(rl.Vector2{}, g.camera)
-	bottomRight := rl.GetScreenToWorld2D(rl.NewVector2(screenWidth, screenHeight), g.camera)
+	bottomRight := rl.GetScreenToWorld2D(rl.NewVector2(float32(rl.GetScreenWidth()), float32(rl.GetScreenHeight())), g.camera)
 	firstColumn := int(math.Floor(float64(topLeft.X / tileSize)))
 	firstRow := int(math.Floor(float64(topLeft.Y / tileSize)))
 	lastColumn, lastRow := int(bottomRight.X/tileSize), int(bottomRight.Y/tileSize)
@@ -118,29 +71,38 @@ func (g *game) stationTexture(object station) rl.Texture2D {
 	}
 }
 
-func (g *game) drawStations() {
-	for _, object := range g.stations() {
-		point := tileCenter(object.column, object.row)
-		texture := g.stationTexture(object)
-		width, height := float32(texture.Width), float32(texture.Height)
-		x, y := point.X-width/2, point.Y-height+6
-		rl.DrawTextureRec(texture, rl.NewRectangle(0, 0, width, height), rl.NewVector2(x, y), rl.White)
-		if object.page == ui.LobbyStart || g.zone == protocol.WorldPractice || g.dungeonFloor != nil {
-			now := g.networkClock()
-			if g.dungeonFloor != nil {
-				now = g.dungeonClock()
-			}
-			frame := float32(now/111%4) * 16
-			source := rl.NewRectangle(256+frame, 144, 16, 16)
-			rl.DrawTexturePro(g.portalEffect, source, rl.NewRectangle(point.X-14, y+18, 28, 28), rl.Vector2{}, 0, rl.White)
+const stationPlinthHeight = 7
+
+func (g *game) drawStation(object station) {
+	point := tileCenter(object.column, object.row)
+	texture := g.stationTexture(object)
+	width, height := float32(texture.Width), float32(texture.Height)
+	halfWidth := width * 0.41
+	base := dungeonPropFootprint(point, halfWidth, 7)
+	rl.DrawEllipse(int32(point.X+3), int32(point.Y+4), halfWidth+7, 8, rl.NewColor(24, 21, 33, 100))
+	top, side, front := rl.NewColor(114, 110, 125, 255), rl.NewColor(58, 52, 68, 255), rl.NewColor(81, 75, 91, 255)
+	if object.page == ui.LobbyMailbox {
+		top, side, front = rl.NewColor(157, 114, 73, 255), rl.NewColor(84, 55, 43, 255), rl.NewColor(112, 75, 51, 255)
+	}
+	drawDungeonBox(base, raiseDungeonFootprint(base, stationPlinthHeight), top, side, front)
+	anchor := raiseDungeonPoint(point, stationPlinthHeight)
+	x, y := anchor.X-width/2, anchor.Y-height+6
+	rl.DrawTextureRec(texture, rl.NewRectangle(0, 0, width, height), rl.NewVector2(x, y), rl.White)
+	if object.page == ui.LobbyStart || g.zone == protocol.WorldPractice || g.dungeonFloor != nil {
+		now := g.networkClock()
+		if g.dungeonFloor != nil {
+			now = g.dungeonClock()
 		}
+		frame := float32(now/111%4) * 16
+		source := rl.NewRectangle(256+frame, 144, 16, 16)
+		rl.DrawTexturePro(g.portalEffect, source, rl.NewRectangle(anchor.X-14, y+18, 28, 28), rl.Vector2{}, 0, rl.White)
 	}
 }
 
 func (g *game) drawStationLabels() {
 	active := g.nearbyStation()
 	for index, object := range g.stations() {
-		point := tileCenter(object.column, object.row)
+		point := raiseDungeonPoint(tileCenter(object.column, object.row), stationPlinthHeight)
 		point.Y -= float32(g.stationTexture(object).Height) + 2
 		screen := rl.GetWorldToScreen2D(point, g.camera)
 		label, ink := object.label, rl.RayWhite

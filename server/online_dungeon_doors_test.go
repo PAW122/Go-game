@@ -67,6 +67,110 @@ func TestDungeonPortalWaitsForLockedPartyAfterClearingAnEncounter(t *testing.T) 
 	}
 }
 
+func TestDungeonWeaponsStopAtOpenAndClosedGates(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		sealed bool
+	}{{name: "open"}, {name: "closed", sealed: true}} {
+		t.Run(test.name, func(t *testing.T) {
+			room, player, floor := dungeonGateAttackTestRoom()
+			if test.sealed {
+				inside := &onlinePlayer{id: "inside", room: room, session: &onlineSession{outgoing: make(chan protocol.Message, 8)}}
+				inside.combat.vitals = protocol.DefaultVitals()
+				setDungeonDoorTestPosition(inside, protocol.Tile{Column: 3, Row: 4})
+				room.members[inside.id] = inside
+				if !room.refreshDungeonDoors() || !room.dungeonDoorClosed(floor.Doors[0].Tile) {
+					t.Fatal("expected the room to seal")
+				}
+			}
+			hub := &onlineHub{}
+			hub.mu.Lock()
+			defer hub.mu.Unlock()
+			defer room.stopCombat()
+
+			// Close enough to the threshold that the pistol grip or the enemy's upper sprite could overlap it.
+			const gateEdge = 3 * protocol.TileSize
+			player.position.X, player.position.Y = 72, gateEdge-2
+			room.combat.enemies[0].position.y = 4*protocol.TileSize + 1
+			message := protocol.Message{Room: room.id, World: room.world, X: 72, Y: 96, Item: protocol.ItemAxe}
+			hub.useDungeonItem(player, message)
+			attack := readProjectileMessage(t, player).Attack
+			if attack == nil || attack.ToY != gateEdge {
+				t.Fatalf("axe did not end at the gate: %+v", attack)
+			}
+			for _, point := range attack.Sweep {
+				if point.Y > gateEdge {
+					t.Fatalf("axe sweep passed through the gate: %+v", point)
+				}
+			}
+			player.combat.nextUse = time.Time{}
+			message.Item = protocol.ItemPistol
+			hub.useDungeonItem(player, message)
+			shot := readProjectileMessage(t, player).Projectile
+			if shot == nil || shot.FromY != player.position.Y || shot.ToY != gateEdge {
+				t.Fatalf("pistol skipped the threshold or advertised a shot through it: %+v", shot)
+			}
+			hub.advanceDungeonProjectiles(room, time.Now().Add(time.Second))
+			impact := readProjectileMessage(t, player).Impact
+			if impact == nil || impact.Enemy || impact.Y != gateEdge || room.combat.enemyHP[0] != floor.EnemyMaxHP(protocol.EnemySkeleton) {
+				t.Fatalf("attack crossed the gate: impact %+v, enemy HP %d", impact, room.combat.enemyHP[0])
+			}
+		})
+	}
+}
+
+func TestDungeonWeaponCannotFireWhileStandingOnAnOpenGate(t *testing.T) {
+	room, player, floor := dungeonGateAttackTestRoom()
+	hub := &onlineHub{}
+	setDungeonDoorTestPosition(player, floor.Doors[0].Tile)
+	if room.refreshDungeonDoors() || room.dungeonDoorClosed(floor.Doors[0].Tile) {
+		t.Fatal("a player in the doorway should leave the gate open")
+	}
+	message := protocol.Message{Room: room.id, World: room.world, X: 72, Y: 78}
+	for _, item := range []protocol.ItemKind{protocol.ItemAxe, protocol.ItemPistol} {
+		message.Item = item
+		hub.useDungeonItem(player, message)
+		if !player.combat.nextUse.IsZero() || len(player.session.outgoing) > 0 {
+			t.Fatalf("%s activated from the doorway", item)
+		}
+	}
+
+	inside := combatTileCenter(protocol.Tile{Column: 3, Row: 4})
+	hub.updateRoomPosition(player, protocol.Message{
+		Room: room.id, World: room.world, X: float32(inside.x), Y: float32(inside.y),
+		ControlSum: protocol.PositionChecksum(float32(inside.x), float32(inside.y)),
+	})
+	if player.position.X != float32(inside.x) || !room.dungeonDoorClosed(floor.Doors[0].Tile) {
+		t.Fatal("the player did not walk through the open gate and seal the room")
+	}
+	readProjectileMessage(t, player) // Animation state.
+	readProjectileMessage(t, player) // Door state.
+	message.Item = protocol.ItemAxe
+	hub.useDungeonItem(player, message)
+	if attack := readProjectileMessage(t, player).Attack; attack == nil || room.combat.enemyHP[0] >= floor.EnemyMaxHP(protocol.EnemySkeleton) {
+		t.Fatalf("axe failed to hit inside the encounter: %+v", attack)
+	}
+}
+
+func dungeonGateAttackTestRoom() (*onlineRoom, *onlinePlayer, *protocol.DungeonFloor) {
+	room, player, floor := projectileTestRoom([]protocol.EnemySpawn{
+		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 4, Row: 4}},
+	})
+	floor.Height = 8
+	floor.Tiles = "################" +
+		"#..............#" +
+		"#..............#" +
+		"####.###########" +
+		"###....#########" +
+		"###....#########" +
+		"###....#########" +
+		"################"
+	floor.Rooms = []protocol.DungeonRoom{{Column: 3, Row: 3, Width: 4, Height: 4}}
+	floor.Doors = []protocol.DungeonDoor{{Tile: protocol.Tile{Column: 4, Row: 3}, Room: 0, Horizontal: true}}
+	room.setDungeonCombat(floor)
+	return room, player, floor
+}
+
 func TestOnlineDungeonDoorsSealBlockMovementAndReopenAfterAxeKill(t *testing.T) {
 	address, hub := onlineTestServer(t, reconnectGrace)
 	host, identity := onlineConnect(t, address, "Ada", "")

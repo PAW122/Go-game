@@ -30,6 +30,7 @@ func (g *game) joinServer(host string, port int, password string) {
 func (g *game) disconnect() {
 	if g.online != nil {
 		g.online.Close()
+		g.recordDiscoveries(g.online.Snapshot().Discoveries)
 		g.online = nil
 	}
 	if g.localLobby != nil {
@@ -54,6 +55,7 @@ func (g *game) pollOnline() {
 	previous := g.onlineState
 	g.onlineState = g.online.Snapshot()
 	state := g.onlineState
+	g.recordDiscoveries(state.Discoveries)
 	roomChanged := state.Room != previous.Room
 	if roomChanged {
 		g.lastPosition = protocol.PlayerState{}
@@ -83,12 +85,6 @@ func (g *game) pollOnline() {
 	g.dungeonMap.revealClearedFloor(g.dungeonFloor, state.Combat)
 	if state.VersionMismatch && !previous.VersionMismatch {
 		g.finishDungeonEntry(state.Status)
-	}
-	if !roomChanged && state.World == previous.World && state.Combat != nil && previous.Combat != nil {
-		current, before := state.Combat.Vitals, previous.Combat.Vitals
-		if current.HP < before.HP || current.Armor < before.Armor {
-			g.playerHurtUntil = time.UnixMilli(g.dungeonClock()).Add(180 * time.Millisecond)
-		}
 	}
 	if g.dungeonFloor != nil && state.CommandErrorVersion != previous.CommandErrorVersion && state.CommandError != "" {
 		g.notify(state.CommandError)

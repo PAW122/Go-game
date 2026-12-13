@@ -28,7 +28,7 @@ func (h *onlineHub) useDungeonItem(player *onlinePlayer, message protocol.Messag
 	player.combat.bowDrawAt = time.Time{}
 	if message.Item == protocol.ItemHealingPotion {
 		if player.combat.drinkPotion() {
-			player.sendCombat(room.combat.snapshot(), now)
+			player.sendCombat(room.dungeonCombatSnapshot(now), now)
 		}
 		return
 	}
@@ -37,10 +37,15 @@ func (h *onlineHub) useDungeonItem(player *onlinePlayer, message protocol.Messag
 		return
 	}
 	from := combatPoint{float64(player.position.X), float64(player.position.Y)}
+	feet := enemyTile(from)
+	attackRoom := room.dungeonAttackRoom(feet)
+	if !room.dungeonPositionWalkable(player.position.X, player.position.Y) || !room.dungeonAttackCanReachTile(attackRoom, feet) {
+		return
+	}
 	if weapon.ProjectileSpeed > 0 {
-		gripY := from.y + protocol.DungeonWeaponGripY
-		if room.dungeonPositionWalkable(float32(from.x), float32(gripY)) {
-			from.y = gripY
+		grip := combatPoint{from.x, from.y + protocol.DungeonWeaponGripY}
+		if room.dungeonPositionWalkable(float32(grip.x), float32(grip.y)) && room.dungeonAttackCanReachTile(attackRoom, enemyTile(grip)) {
+			from = grip
 		}
 	}
 	dx, dy := float64(message.X)-from.x, float64(message.Y)-from.y
@@ -61,8 +66,8 @@ func (h *onlineHub) useDungeonItem(player *onlinePlayer, message protocol.Messag
 		h.launchDungeonProjectile(player, message.Item, weapon, from, direction, now)
 		return
 	}
-	reach, _ := traceDungeonRay(room.dungeonWalkable, from, direction, float64(weapon.Range))
-	sweep, hit := room.dungeonMelee(from, direction, weapon)
+	reach, _ := traceDungeonRay(room.dungeonAttackWalkable(attackRoom, room.dungeonWalkable), from, direction, float64(weapon.Range))
+	sweep, hit := room.dungeonMelee(from, direction, weapon, player)
 	h.broadcastRoom(room, protocol.Message{
 		Action: protocol.ActionDungeonAttack, ID: player.id, Room: room.id, World: room.world,
 		ServerTime: now.UnixMilli(),
@@ -94,47 +99,12 @@ func (p *onlinePlayer) setDungeonBowDraw(message protocol.Message, now time.Time
 	}
 }
 
-func (r *onlineRoom) dungeonContactDamage(position combatPoint) int {
-	damage := 0
-	for index, enemy := range r.dungeon.Enemies {
-		_, ranged := protocol.EnemyRangedWeapon(enemy.Kind)
-		if r.combat.enemyHP[index] == 0 || ranged || protocol.IsDungeonMage(enemy.Kind) {
-			continue
-		}
-		if index < len(r.combat.enemies) && !r.dungeonTargetInRoom(r.combat.enemies[index].home, position) {
-			continue
-		}
-		reach, attack := 22.0, 8
-		switch enemy.Kind {
-		case protocol.EnemySkeleton:
-			reach, attack = 28, 12
-		case protocol.EnemyMimic:
-			reach, attack = 23, 16
-		}
-		if attack <= damage {
-			continue
-		}
-		target := r.enemyPosition(index)
-		dx, dy := target.x-position.x, target.y-position.y
-		distance := math.Hypot(dx, dy)
-		if distance <= reach && r.dungeonLineClear(position, dx, dy, distance) {
-			damage = attack
-		}
-	}
-	return r.dungeon.EnemyPower(damage)
-}
-
 func (r *onlineRoom) dungeonLineClear(from combatPoint, dx, dy, distance float64) bool {
 	if distance == 0 {
 		return true
 	}
 	reach, _ := traceDungeonRay(r.dungeonWalkable, from, combatPoint{dx / distance, dy / distance}, distance)
 	return reach == distance
-}
-
-func dungeonWallDistance(floor *protocol.DungeonFloor, from, direction combatPoint, reach float64) float64 {
-	distance, _ := traceDungeonRay(floor.Walkable, from, direction, reach)
-	return distance
 }
 
 // traceDungeonRay stops at the first blocked tile. An exact corner checks both faces.

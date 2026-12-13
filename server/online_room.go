@@ -55,9 +55,11 @@ func (h *onlineHub) leaveRoom(player *onlinePlayer) bool {
 	player.room = nil
 	player.position = protocol.PlayerState{}
 	player.lastPosition = time.Time{}
-	player.lastDoorCorrection = time.Time{}
+	player.lastPositionCorrection = time.Time{}
 	player.combat = dungeonPlayerCombat{}
-	player.send(h.roomMessage(nil, time.Now()))
+	message := h.roomMessage(nil, time.Now())
+	message.Discoveries = player.dungeonDiscoverySnapshot()
+	player.send(message)
 	if len(room.members) == 0 {
 		room.setDungeonCombat(nil)
 		delete(h.rooms, room.id)
@@ -116,7 +118,7 @@ func (h *onlineHub) switchRoomWorld(room *onlineRoom, world string, floor *proto
 	for _, member := range room.members {
 		member.position = protocol.PlayerState{}
 		member.lastPosition = time.Time{}
-		member.lastDoorCorrection = time.Time{}
+		member.lastPositionCorrection = time.Time{}
 	}
 	h.broadcastRoomSnapshot(room)
 	h.scheduleDungeonCombat(room)
@@ -162,7 +164,7 @@ func (h *onlineHub) sendRoomSnapshot(room *onlineRoom, attaching *onlinePlayer, 
 		if room.dungeonPausedAt.IsZero() {
 			room.refreshDungeonDoors()
 		}
-		combat = room.combat.snapshot()
+		combat = room.dungeonCombatSnapshot(room.dungeonTime(now))
 	}
 	for _, member := range room.members {
 		if member == attaching {
@@ -171,10 +173,14 @@ func (h *onlineHub) sendRoomSnapshot(room *onlineRoom, attaching *onlinePlayer, 
 		if room.combat != nil {
 			message.Combat = member.combatSnapshot(combat)
 		}
+		message.Discoveries = member.dungeonDiscoverySnapshot()
 		member.send(message)
 	}
-	if room.combat != nil && attaching != nil {
-		message.Combat = attaching.combatSnapshot(combat)
+	if attaching != nil {
+		if room.combat != nil {
+			message.Combat = attaching.combatSnapshot(combat)
+		}
+		message.Discoveries = attaching.dungeonDiscoverySnapshot()
 	}
 	return message
 }
@@ -197,6 +203,7 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 	}
 	now := time.Now()
 	ghost := room.dungeon != nil && player.combat.vitals.HP == 0
+	previous := player.position
 	if room.dungeon != nil && (!room.dungeonPausedAt.IsZero() || !room.dungeon.ContainsPosition(message.X, message.Y)) {
 		return
 	}
@@ -205,8 +212,9 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 			return
 		}
 		tile := dungeonPlayerTile(message.X, message.Y)
-		if room.dungeonDoorClosed(tile) || room.crossesClosedDungeonRoom(player.position, message.X, message.Y) {
-			player.correctDungeonDoorPosition(now)
+		_, water := room.dungeonMovementObstacle(previous, message.X, message.Y, protocol.ObstacleWater)
+		if water || room.dungeonDoorClosed(tile) || room.crossesClosedDungeonRoom(previous, message.X, message.Y) {
+			player.correctDungeonPosition(now)
 			return
 		}
 		if room.crateAt(tile) >= 0 {
@@ -252,8 +260,15 @@ func (h *onlineHub) updateRoomPosition(player *onlinePlayer, message protocol.Me
 		AnimationStart: animationStart,
 	}
 	h.broadcastRoomPosition(player)
-	if !ghost && room.refreshDungeonDoors() {
-		h.broadcastDungeonCombat(room, now)
+	if room.dungeon != nil && !ghost {
+		dungeonNow := room.dungeonTime(now)
+		hit := room.damagePlayerOnSpikes(player, previous, dungeonNow)
+		if hit {
+			h.stopDefeatedDungeonPlayer(player, dungeonNow)
+		}
+		if room.refreshDungeonDoors() || hit {
+			h.broadcastDungeonCombat(room, dungeonNow)
+		}
 	}
 }
 

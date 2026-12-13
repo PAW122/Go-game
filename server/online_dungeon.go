@@ -59,7 +59,7 @@ func (h *onlineHub) advanceDungeon(player *onlinePlayer, roomID, world string) {
 		return
 	}
 	if room.refreshDungeonDoors() {
-		h.broadcastDungeonCombat(room, time.Now())
+		h.broadcastDungeonCombat(room, room.dungeonTime(time.Now()))
 	}
 	if reason := room.dungeonPortalBlockReason(); reason != "" {
 		player.showError(reason)

@@ -7,23 +7,7 @@ import (
 )
 
 func (g *game) update() {
-	remaining := min(rl.GetFrameTime(), 0.25)
-	speedScale := float32(1)
-	if g.movement.X != 0 && g.movement.Y != 0 {
-		speedScale = 0.7071068
-	}
-	for remaining > 0 && g.moving {
-		step := min(remaining, 0.04)
-		x := g.playerDest.X + g.movement.X*step*speedScale
-		y := g.playerDest.Y + g.movement.Y*step*speedScale
-		if g.canMoveTo(x, g.playerDest.Y) {
-			g.playerDest.X = x
-		}
-		if g.canMoveTo(g.playerDest.X, y) {
-			g.playerDest.Y = y
-		}
-		remaining -= step
-	}
+	g.movePlayer(min(rl.GetFrameTime(), 0.25))
 	if g.dungeonFloor != nil {
 		g.dungeonMap.discover(g.dungeonFloor, protocol.Tile{
 			Column: int(g.playerDest.X / tileSize),
@@ -50,10 +34,46 @@ func (g *game) update() {
 	g.updateCamera()
 }
 
+func (g *game) movePlayer(remaining float32) {
+	movement := g.movement
+	if movement.X != 0 && movement.Y != 0 {
+		movement.X *= 0.7071068
+		movement.Y *= 0.7071068
+	}
+	for remaining > 0 && g.moving {
+		step := min(remaining, 0.04)
+		x := g.playerDest.X + movement.X*step
+		y := g.playerDest.Y + movement.Y*step
+		if g.canMoveTo(x, g.playerDest.Y) {
+			g.playerDest.X = x
+		}
+		if g.canMoveTo(g.playerDest.X, y) {
+			g.playerDest.Y = y
+		}
+		remaining -= step
+	}
+}
+
 func (g *game) canWalk(x, y float32) bool {
+	if !g.worldUnobstructed(x, y) {
+		return false
+	}
+	tile := protocol.Tile{Column: int(x / tileSize), Row: int(y / tileSize)}
+	return g.dungeonObstacleAt(tile) != protocol.ObstacleWater
+}
+
+func (g *game) worldUnobstructed(x, y float32) bool {
 	column, row := int(x/tileSize), int(y/tileSize)
 	return x >= 0 && y >= 0 && g.world.Walkable(column, row) &&
 		!g.dungeonCrateBlocks(column, row) && !g.dungeonDoorBlocks(column, row)
+}
+
+func (g *game) dungeonObstacleAt(tile protocol.Tile) protocol.DungeonObstacleKind {
+	if len(g.dungeonObstacles) == 0 || tile.Column < 0 || tile.Row < 0 ||
+		tile.Column >= g.world.Width || tile.Row >= g.world.Height {
+		return ""
+	}
+	return g.dungeonObstacles[tile.Row*g.world.Width+tile.Column]
 }
 
 func (g *game) canMoveTo(x, y float32) bool {

@@ -144,15 +144,19 @@ func DefaultVitals() Vitals {
 }
 
 type DungeonEnemyState struct {
-	X        float32 `json:"x"`
-	Y        float32 `json:"y"`
-	Moving   bool    `json:"moving,omitempty"`
-	Aiming   bool    `json:"aiming,omitempty"`
-	AimX     float32 `json:"aim_x,omitempty"`
-	AimY     float32 `json:"aim_y,omitempty"`
-	AimFromX float32 `json:"aim_from_x,omitempty"`
-	AimFromY float32 `json:"aim_from_y,omitempty"`
-	AimUntil int64   `json:"aim_until,omitempty"`
+	X              float32 `json:"x"`
+	Y              float32 `json:"y"`
+	Moving         bool    `json:"moving,omitempty"`
+	Aiming         bool    `json:"aiming,omitempty"`
+	AimX           float32 `json:"aim_x,omitempty"`
+	AimY           float32 `json:"aim_y,omitempty"`
+	AimFromX       float32 `json:"aim_from_x,omitempty"`
+	AimFromY       float32 `json:"aim_from_y,omitempty"`
+	AimUntil       int64   `json:"aim_until,omitempty"`
+	MeleeStartedAt int64   `json:"melee_started_at,omitempty"`
+	MeleeStruckAt  int64   `json:"melee_struck_at,omitempty"`
+	MeleeDX        float32 `json:"melee_dx,omitempty"`
+	MeleeDY        float32 `json:"melee_dy,omitempty"`
 }
 
 // DungeonCombat indexes enemies, crates and rooms in the order of the floor layout.
@@ -166,6 +170,7 @@ type DungeonCombat struct {
 	CoinDrops      []DungeonCoin       `json:"coin_drops,omitempty"`
 	ItemDrops      []DungeonItemDrop   `json:"item_drops,omitempty"`
 	Spells         []DungeonSpell      `json:"spells,omitempty"`
+	PlayerHits     []DungeonPlayerHit  `json:"player_hits,omitempty"`
 	EnemyHP        []int               `json:"enemy_hp"`
 	EnemyPositions []DungeonEnemyState `json:"enemy_positions,omitempty"`
 	CrateHP        []int               `json:"crate_hp,omitempty"`
@@ -175,7 +180,8 @@ type DungeonCombat struct {
 
 func (combat *DungeonCombat) Valid(floor *DungeonFloor) bool {
 	if combat == nil || floor == nil || len(combat.EnemyHP) != len(floor.Enemies) ||
-		len(combat.CrateHP) != len(floor.Crates) || !combat.validDropsAndSpells(floor) || !combat.validRoomState(floor) {
+		len(combat.CrateHP) != len(floor.Crates) || !combat.validDropsAndSpells(floor) || !combat.validRoomState(floor) ||
+		!validDungeonPlayerHits(combat.PlayerHits) {
 		return false
 	}
 	if (len(floor.Doors) > 0 || len(combat.ClosedRooms) > 0) && len(combat.ClosedRooms) != len(floor.Rooms) {
@@ -220,6 +226,9 @@ func (combat *DungeonCombat) Valid(floor *DungeonFloor) bool {
 		if !(enemy.X >= 0 && enemy.X < float32(floor.Width*TileSize) &&
 			enemy.Y >= 0 && enemy.Y < float32(floor.Height*TileSize)) ||
 			!floor.Walkable(Tile{Column: int(enemy.X / TileSize), Row: int(enemy.Y / TileSize)}) {
+			return false
+		}
+		if !enemy.validMelee(floor.Enemies[index].Kind, combat.EnemyHP[index]) {
 			return false
 		}
 		if enemy.Aiming {

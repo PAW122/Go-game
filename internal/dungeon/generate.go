@@ -75,6 +75,8 @@ func GenerateForParty(seed int64, level, partySize int) *protocol.DungeonFloor {
 		}
 	}
 	floor.Doors = placeEncounterDoors(floor)
+	obstacleRandom := rand.New(rand.NewPCG(uint64(seed)^0x6d2b79f5, uint64(level)))
+	floor.Obstacles = placeDungeonObstacles(obstacleRandom, floor, rooms)
 	return floor
 }
 

@@ -32,7 +32,7 @@ func (g *game) nearbyDungeonItem() (protocol.DungeonItemDrop, bool) {
 		clear := true
 		for step := 1; step <= steps; step++ {
 			progress := float32(step) / float32(steps)
-			if !g.canWalk(g.playerDest.X+dx*progress, g.playerDest.Y+dy*progress) {
+			if !g.worldUnobstructed(g.playerDest.X+dx*progress, g.playerDest.Y+dy*progress) {
 				clear = false
 				break
 			}
@@ -44,29 +44,33 @@ func (g *game) nearbyDungeonItem() (protocol.DungeonItemDrop, bool) {
 	return nearest, nearest.ID != 0
 }
 
-func (g *game) drawDungeonItemDrops() {
-	combat := g.onlineState.Combat
-	if combat == nil || len(combat.ItemDrops) == 0 {
-		return
-	}
-	now := g.dungeonClock()
-	chest, hasChest := g.dungeonFloor.Feature(protocol.FeatureChest)
-	chestCenter := tileCenter(chest.Tile.Column, chest.Tile.Row)
-	for _, drop := range combat.ItemDrops {
-		position := rl.NewVector2(drop.X, drop.Y)
-		height := float32(0)
-		if hasChest && drop.ChestAt > 0 && now-drop.ChestAt < protocol.DungeonItemDropFlightMillis {
+func (g *game) dungeonItemDropPose(drop protocol.DungeonItemDrop, now int64) (rl.Vector2, float32) {
+	position := rl.NewVector2(drop.X, drop.Y)
+	if drop.ChestAt > 0 && now-drop.ChestAt < protocol.DungeonItemDropFlightMillis {
+		if chest, found := g.dungeonFloor.Feature(protocol.FeatureChest); found {
 			progress := max(0, float32(now-drop.ChestAt)/protocol.DungeonItemDropFlightMillis)
-			position = rl.Vector2Lerp(chestCenter, position, progress)
-			height = 48 * progress * (1 - progress)
+			center := tileCenter(chest.Tile.Column, chest.Tile.Row)
+			height := 48 * progress * (1 - progress)
+			if g.elevatedDungeon() {
+				height += elevatedChestRimHeight * (1 - progress)
+			}
+			return rl.Vector2Lerp(center, position, progress), height
 		}
-		rl.DrawEllipse(int32(position.X), int32(position.Y+3), 9, 3.5, rl.NewColor(23, 18, 30, 180))
+	}
+	return position, 0
+}
+
+func (g *game) drawDungeonItemDrop(item protocol.ItemKind, position rl.Vector2, height float32) {
+	rl.DrawEllipse(int32(position.X), int32(position.Y+3), 9, 3.5, rl.NewColor(23, 18, 30, 180))
+	if g.elevatedDungeon() {
+		position = raiseDungeonPoint(position, 4+height)
+	} else {
 		position.Y -= 3 + height
-		if sprite, _ := combatItemArt(drop.Item); sprite >= 0 {
-			g.drawCombatItemSprite(sprite, position, 18, -22, rl.NewVector2(9, 9), false, rl.White)
-		} else {
-			drawDungeonShopWeapon(drop.Item, position, 15, -29)
-		}
+	}
+	if sprite, _ := combatItemArt(item); sprite >= 0 {
+		g.drawCombatItemSprite(sprite, position, 18, -22, rl.NewVector2(9, 9), false, rl.White)
+	} else {
+		drawDungeonShopWeapon(item, position, 15, -29)
 	}
 }
 

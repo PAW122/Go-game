@@ -145,6 +145,31 @@ func TestDungeonCombatValidatesCoinDropsAndSpells(t *testing.T) {
 	}
 }
 
+func TestDungeonCombatValidatesHealingTargets(t *testing.T) {
+	floor := &DungeonFloor{
+		Width: 3, Height: 3, Tiles: "####.####",
+		Enemies: []EnemySpawn{{Kind: EnemySkeleton}, {Kind: EnemyArcher}},
+	}
+	combat := &DungeonCombat{Vitals: DefaultVitals(), EnemyHP: []int{30, 30}}
+	for _, test := range []struct {
+		spell   DungeonSpellKind
+		targets []int
+		valid   bool
+	}{
+		{SpellHeal, nil, true},
+		{SpellHeal, []int{0, 1}, true},
+		{SpellHeal, []int{-1}, false},
+		{SpellHeal, []int{2}, false},
+		{SpellHeal, []int{1, 1}, false},
+		{SpellMeteor, []int{0}, false},
+	} {
+		combat.Spells = []DungeonSpell{{Kind: test.spell, X: 24, Y: 24, At: 1200, Targets: test.targets}}
+		if got := combat.Valid(floor); got != test.valid {
+			t.Errorf("%s targets %v: got valid = %t, want %t", test.spell, test.targets, got, test.valid)
+		}
+	}
+}
+
 func TestDungeonAttackValidatesMeleeSweep(t *testing.T) {
 	floor := &DungeonFloor{Width: 8, Height: 8}
 	sweep := []DungeonAttackPoint{{X: 65, Y: 13}, {X: 84, Y: 48}, {X: 65, Y: 83}}

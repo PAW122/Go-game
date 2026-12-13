@@ -7,25 +7,27 @@ import (
 	"game/internal/protocol"
 )
 
-func (r *onlineRoom) dungeonMelee(from, direction combatPoint, weapon protocol.WeaponStats) ([]protocol.DungeonAttackPoint, bool) {
+func (r *onlineRoom) dungeonMelee(from, direction combatPoint, weapon protocol.WeaponStats, attacker *onlinePlayer) ([]protocol.DungeonAttackPoint, bool) {
 	const arcSegments = 24
 	reach := float64(weapon.Range)
 	halfAngle := weapon.MeleeHalfAngle
 	aim := math.Atan2(direction.y, direction.x)
+	attackRoom := r.dungeonAttackRoom(enemyTile(from))
+	walkable := r.dungeonAttackWalkable(attackRoom, r.dungeonWalkable)
 	angles := make([]float64, 0, arcSegments+1)
 	for i := 0; i <= arcSegments; i++ {
 		angles = append(angles, -halfAngle+2*halfAngle*float64(i)/arcSegments)
 	}
-	angles = r.addMeleeCornerAngles(angles, from, direction, reach, halfAngle)
+	angles = addMeleeCornerAngles(angles, from, direction, reach, halfAngle, walkable)
 	slices.Sort(angles)
 
 	sweep := make([]protocol.DungeonAttackPoint, 0, len(angles))
 	crates := make(map[int]struct{})
 	for _, angle := range angles {
 		dy, dx := math.Sincos(aim + angle)
-		distance, blocker := traceDungeonRay(r.dungeonWalkable, from, combatPoint{dx, dy}, reach)
+		distance, blocker := traceDungeonRay(walkable, from, combatPoint{dx, dy}, reach)
 		sweep = append(sweep, protocol.DungeonAttackPoint{X: float32(from.x + dx*distance), Y: float32(from.y + dy*distance)})
-		if index := r.crateAt(blocker); distance < reach && index >= 0 {
+		if index := r.crateAt(blocker); distance < reach && index >= 0 && r.dungeonAttackCanReachTile(attackRoom, blocker) {
 			crates[index] = struct{}{}
 		}
 	}
@@ -35,13 +37,17 @@ func (r *onlineRoom) dungeonMelee(from, direction combatPoint, weapon protocol.W
 		if r.combat.enemyHP[index] == 0 {
 			continue
 		}
-		sprite, bands := enemySpriteHitbox(enemy.Kind, r.enemyPosition(index))
+		position := r.enemyPosition(index)
+		if !r.dungeonAttackCanReachTile(attackRoom, enemyTile(position)) {
+			continue
+		}
+		sprite, bands := enemySpriteHitbox(enemy.Kind, position)
 		if sprite.right < from.x-reach || sprite.left > from.x+reach ||
 			sprite.bottom < from.y-reach || sprite.top > from.y+reach {
 			continue
 		}
 		if sweepHitsEnemy(from, sweep, sprite, bands) {
-			hit = r.damageEnemy(index, weapon.Damage) || hit
+			hit = r.damageEnemy(index, weapon.Damage, attacker) || hit
 		}
 	}
 	for index := range crates {
@@ -52,7 +58,7 @@ func (r *onlineRoom) dungeonMelee(from, direction combatPoint, weapon protocol.W
 
 // Trace both sides of obstacle corners so the outline follows tile edges where
 // the unobstructed distance changes abruptly.
-func (r *onlineRoom) addMeleeCornerAngles(angles []float64, from, direction combatPoint, reach, halfAngle float64) []float64 {
+func addMeleeCornerAngles(angles []float64, from, direction combatPoint, reach, halfAngle float64, walkable func(protocol.Tile) bool) []float64 {
 	const epsilon = 0.000001
 	left, right := int(math.Floor((from.x-reach)/protocol.TileSize)), int((from.x+reach)/protocol.TileSize)
 	top, bottom := int(math.Floor((from.y-reach)/protocol.TileSize)), int((from.y+reach)/protocol.TileSize)
@@ -73,7 +79,7 @@ func (r *onlineRoom) addMeleeCornerAngles(angles []float64, from, direction comb
 				{Column: column - 1, Row: row - 1}, {Column: column, Row: row - 1},
 				{Column: column - 1, Row: row}, {Column: column, Row: row},
 			} {
-				if r.dungeonWalkable(tile) {
+				if walkable(tile) {
 					open++
 				}
 			}

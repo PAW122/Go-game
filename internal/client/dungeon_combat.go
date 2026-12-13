@@ -42,8 +42,14 @@ func (g *game) useDungeonHotbarItem() {
 	if !pressed && !(armed && weapon.AutoFire && rl.IsMouseButtonDown(rl.MouseButtonLeft)) {
 		return
 	}
+	if armed && g.dungeonDoorwayAt(g.playerDest.X, g.playerDest.Y) {
+		if pressed {
+			g.notify("Step away from the gate to attack.")
+		}
+		return
+	}
 	now := time.UnixMilli(g.dungeonClock())
-	if g.online == nil || !g.onlineState.RoomReady || now.Before(g.nextItemUse) {
+	if g.online == nil || !g.onlineState.RoomReady || g.itemCooldown.progress(now) < 1 {
 		return
 	}
 	combat := g.onlineState.Combat
@@ -53,7 +59,7 @@ func (g *game) useDungeonHotbarItem() {
 		}
 		return
 	}
-	aim := rl.GetScreenToWorld2D(rl.GetMousePosition(), g.camera)
+	aim := g.dungeonWeaponAim(weapon)
 	cooldown := weapon.Cooldown
 	if item == protocol.ItemHealingPotion {
 		switch {
@@ -67,25 +73,21 @@ func (g *game) useDungeonHotbarItem() {
 		cooldown = 350 * time.Millisecond
 	}
 	if g.online.UseDungeonItem(item, aim.X, aim.Y) {
-		g.nextItemUse = now.Add(cooldown)
+		g.itemCooldown = hotbarCooldown{item: item, started: now, duration: cooldown}
 	}
 }
 
-func (g *game) drawHeldItem(item protocol.ItemKind) {
-	player := rl.NewVector2(g.playerDest.X, g.playerDest.Y)
+func (g *game) drawHeldItemAt(item protocol.ItemKind, player rl.Vector2) {
 	weapon, _ := protocol.Weapon(item)
-	gripY := player.Y + protocol.DungeonWeaponGripY
-	if weapon.ProjectileSpeed > 0 && !g.canWalk(player.X, gripY) {
-		gripY = player.Y
-	}
-	aimY := gripY
+	grip := g.dungeonPlayerWeaponGrip(player, weapon)
+	aimY := grip.Y
 	if weapon.Melee {
 		aimY = player.Y
 	}
-	aim := rl.GetScreenToWorld2D(rl.GetMousePosition(), g.camera)
+	aim := g.dungeonWeaponAim(weapon)
 	angle := math.Atan2(float64(aim.Y-aimY), float64(aim.X-player.X))
 	direction := rl.NewVector2(float32(math.Cos(angle)), float32(math.Sin(angle)))
-	hand := rl.NewVector2(player.X+9*direction.X, gripY)
+	hand := projectileOffset(g.renderDungeonWeaponPoint(grip), direction, 9, 0)
 	if item == protocol.ItemBow && !g.bowDrawStarted.IsZero() {
 		progress := min(1, float32(time.Since(g.bowDrawStarted))/float32(protocol.BowDrawTime))
 		drawDrawnBow(hand, direction, progress)
@@ -101,6 +103,32 @@ func (g *game) drawHeldItem(item protocol.ItemKind) {
 	g.drawCombatItemIcon(item, hand, 18, float32(angle*180/math.Pi))
 }
 
+func (g *game) dungeonPlayerWeaponGrip(player rl.Vector2, weapon protocol.WeaponStats) rl.Vector2 {
+	grip := rl.NewVector2(player.X, player.Y+protocol.DungeonWeaponGripY)
+	if weapon.ProjectileSpeed > 0 && (!g.worldUnobstructed(grip.X, grip.Y) || g.dungeonDoorwayAt(grip.X, grip.Y)) {
+		return player
+	}
+	return grip
+}
+
+func (g *game) dungeonWeaponAim(weapon protocol.WeaponStats) rl.Vector2 {
+	if weapon.ProjectileSpeed > 0 {
+		return g.aimWorldAtHeight(g.dungeonWeaponElevation())
+	}
+	return g.aimWorld()
+}
+
+func (g *game) dungeonWeaponElevation() float32 {
+	if g.elevatedDungeon() || g.zone == protocol.WorldPractice {
+		return 18
+	}
+	return 0
+}
+
+func (g *game) renderDungeonWeaponPoint(point rl.Vector2) rl.Vector2 {
+	return raiseDungeonPoint(point, g.dungeonWeaponElevation())
+}
+
 func (g *game) drawDungeonAttacks() {
 	const lifetime = 155
 	now := g.dungeonClock()
@@ -113,21 +141,26 @@ func (g *game) drawDungeonAttacks() {
 		alpha := uint8((lifetime - age) * 255 / lifetime)
 		switch attack.Item {
 		case protocol.ItemAxe:
-			drawMeleeSweep(from, attack.Sweep, rl.NewColor(240, 178, 107, alpha))
+			g.drawMeleeSweep(from, attack.Sweep, rl.NewColor(240, 178, 107, alpha))
 		case protocol.ItemSword:
-			drawMeleeSweep(from, attack.Sweep, rl.NewColor(186, 239, 250, alpha))
+			g.drawMeleeSweep(from, attack.Sweep, rl.NewColor(186, 239, 250, alpha))
 		case protocol.ItemSpear:
-			drawMeleeSweep(from, attack.Sweep, rl.NewColor(189, 221, 175, alpha))
+			g.drawMeleeSweep(from, attack.Sweep, rl.NewColor(189, 221, 175, alpha))
 		}
 	}
 }
 
-func drawMeleeSweep(from rl.Vector2, sweep []protocol.DungeonAttackPoint, ink rl.Color) {
+func (g *game) drawMeleeSweep(from rl.Vector2, sweep []protocol.DungeonAttackPoint, ink rl.Color) {
 	if len(sweep) < 2 {
 		return
 	}
 	fill := ink
 	fill.A /= 5
+	innerRadius := float32(0.96)
+	if g.elevatedDungeon() {
+		fill.A = ink.A / 3
+		innerRadius = 0.94
+	}
 	previous := rl.NewVector2(sweep[0].X, sweep[0].Y)
 	for _, point := range sweep[1:] {
 		next := rl.NewVector2(point.X, point.Y)
@@ -137,7 +170,6 @@ func drawMeleeSweep(from rl.Vector2, sweep []protocol.DungeonAttackPoint, ink rl
 		}
 		rl.DrawTriangle(from, a, b, fill)
 		// Keep the bright rim inside the same fan as the damage.
-		const innerRadius = 0.96
 		innerA := rl.Vector2Lerp(from, a, innerRadius)
 		innerB := rl.Vector2Lerp(from, b, innerRadius)
 		rl.DrawTriangle(innerA, a, b, ink)

@@ -3,24 +3,22 @@ package client
 import (
 	"math"
 
+	"game/internal/protocol"
+
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-func (g *game) drawDungeonCoins() {
-	combat := g.onlineState.Combat
-	if combat == nil || len(combat.CoinDrops) == 0 {
-		return
+func (g *game) drawDungeonGroundCoin(coin protocol.DungeonCoin, now int64) {
+	center := rl.NewVector2(coin.X, coin.Y)
+	seconds := float64(now%60000) / 1000
+	bob := float32(math.Sin(seconds*2*math.Pi + float64(coin.ID)*1.3))
+	rl.DrawEllipse(int32(center.X), int32(center.Y+1), 4, 1.8, rl.NewColor(24, 19, 25, 145))
+	if g.elevatedDungeon() {
+		center = raiseDungeonPoint(center, 6-1.6*bob)
+	} else {
+		center.Y += bob - 4
 	}
-	topLeft, bottomRight := g.dungeonViewport()
-	now := float64(g.dungeonClock()%60000) / 1000
-	for _, coin := range combat.CoinDrops {
-		if coin.X < topLeft.X-8 || coin.X > bottomRight.X+8 || coin.Y < topLeft.Y-8 || coin.Y > bottomRight.Y+8 {
-			continue
-		}
-		bob := float32(math.Sin(now*2*math.Pi + float64(coin.ID)*1.3))
-		rl.DrawEllipse(int32(coin.X), int32(coin.Y+1), 4, 1.8, rl.NewColor(24, 19, 25, 145))
-		drawDungeonCoin(rl.NewVector2(coin.X, coin.Y-4+bob))
-	}
+	drawDungeonCoin(center)
 }
 
 func drawDungeonCoin(center rl.Vector2) {

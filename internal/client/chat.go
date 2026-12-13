@@ -117,7 +117,11 @@ func (g *game) drawChatBubble(id string, x, y float32) {
 	}
 	width += 20
 	height := float32(len(lines)*24 + 14)
-	anchor := rl.GetWorldToScreen2D(rl.NewVector2(x, y-24), g.camera)
+	anchorHeight := float32(24)
+	if g.elevatedDungeon() {
+		anchorHeight = 38
+	}
+	anchor := rl.GetWorldToScreen2D(rl.NewVector2(x, y-anchorHeight), g.camera)
 	left := max(float32(4), min(anchor.X-width/2, float32(rl.GetScreenWidth())-width-4))
 	top := max(float32(4), anchor.Y-height-12)
 	rect := rl.NewRectangle(left, top, width, height)

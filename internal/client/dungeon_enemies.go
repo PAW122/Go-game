@@ -9,72 +9,91 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-func (g *game) drawDungeonEnemies() {
-	idleFrames := [...]int{0, 1, 2, 1}
-	now := g.dungeonClock()
-	tick := int(max(0, now) / 166 % int64(len(idleFrames)))
-	shadow := rl.NewColor(22, 18, 30, 130)
-	topLeft, bottomRight := g.dungeonViewport()
-	levelLabel := ""
+type dungeonEnemyVisual struct {
+	kind     string
+	position rl.Vector2
+	pose     protocol.DungeonEnemyState
+	hp       int
+	maxHP    int
+}
+
+func (g *game) dungeonEnemyVisual(index int) dungeonEnemyVisual {
+	spawn := g.dungeonFloor.Enemies[index]
+	maxHP := g.dungeonFloor.EnemyMaxHP(spawn.Kind)
+	visual := dungeonEnemyVisual{kind: spawn.Kind, position: tileCenter(spawn.Tile.Column, spawn.Tile.Row), hp: maxHP, maxHP: maxHP}
+	if combat := g.onlineState.Combat; combat != nil && index < len(combat.EnemyHP) {
+		visual.hp = combat.EnemyHP[index]
+	}
+	if index < len(g.onlineState.EnemyPositions) {
+		visual.pose = g.onlineState.EnemyPositions[index]
+		visual.position = rl.NewVector2(visual.pose.X, visual.pose.Y)
+	}
+	return visual
+}
+
+func (g *game) dungeonEnemyLevelLabel() string {
 	if g.settings.ShowEnemyLevels {
-		levelLabel = "Lv " + strconv.Itoa(g.dungeonFloor.Level)
+		return "Lv " + strconv.Itoa(g.dungeonFloor.Level)
 	}
-	const spriteMargin = 3 * tileSize
-	for index, enemy := range g.dungeonFloor.Enemies {
-		maxHP := g.dungeonFloor.EnemyMaxHP(enemy.Kind)
-		hp := maxHP
-		if combat := g.onlineState.Combat; combat != nil && index < len(combat.EnemyHP) {
-			hp = combat.EnemyHP[index]
-		}
-		if hp <= 0 {
-			continue
-		}
-		position := tileCenter(enemy.Tile.Column, enemy.Tile.Row)
-		var pose protocol.DungeonEnemyState
-		if index < len(g.onlineState.EnemyPositions) {
-			pose = g.onlineState.EnemyPositions[index]
-			position = rl.NewVector2(pose.X, pose.Y)
-		}
-		weapon, ranged := protocol.EnemyRangedWeapon(enemy.Kind)
-		if enemy.Kind == protocol.EnemySniper && pose.Aiming {
-			drawSniperLaser(rl.NewVector2(pose.AimFromX, pose.AimFromY), rl.NewVector2(pose.AimX, pose.AimY),
-				enemyCharge(pose, now, weapon.Windup.Milliseconds()))
-		}
-		if position.X < topLeft.X-spriteMargin || position.X > bottomRight.X+spriteMargin ||
-			position.Y < topLeft.Y-spriteMargin || position.Y > bottomRight.Y+spriteMargin {
-			continue
-		}
-		if enemy.Kind == protocol.EnemyMimic {
-			rl.DrawEllipse(int32(position.X), int32(position.Y+5), 14, 4, shadow)
-			drawDungeonTreasure(position, true)
-			drawEnemyHealth(position.X, position.Y-23, hp, maxHP, levelLabel)
-			continue
-		}
-		texture := g.skeletonTexture
-		width, height := protocol.EnemySpriteDimensions(enemy.Kind)
-		frame := 0
-		tint := dungeonEnemyColor(enemy.Kind)
-		if enemy.Kind == protocol.EnemySlime {
-			texture = g.slimeTexture
-			frame = idleFrames[(tick+index)%len(idleFrames)]
-		} else if ranged {
-			if pose.Aiming {
-				tint = rl.NewColor(255, 192, 154, 255)
-			}
-		}
-		source := rl.NewRectangle(float32(frame*width), 0, float32(width), float32(height))
-		rl.DrawEllipse(int32(position.X), int32(position.Y+5), 10, 4, shadow)
-		scaledWidth, scaledHeight := source.Width*protocol.EnemySpriteScale, source.Height*protocol.EnemySpriteScale
-		destination := rl.NewRectangle(position.X-scaledWidth/2, position.Y+protocol.EnemySpriteBottomOffset-scaledHeight,
-			scaledWidth, scaledHeight)
-		rl.DrawTexturePro(texture, source, destination, rl.Vector2{}, 0, tint)
-		if ranged {
-			g.drawEnemyWeapon(position, pose, weapon, now)
-		} else if protocol.IsDungeonMage(enemy.Kind) {
-			drawDungeonMageStaff(position, tint)
-		}
-		drawEnemyHealth(position.X, destination.Y-5, hp, maxHP, levelLabel)
+	return ""
+}
+
+func (g *game) drawDungeonEnemyLaser(enemy dungeonEnemyVisual, now int64) {
+	if enemy.kind != protocol.EnemySniper || !enemy.pose.Aiming {
+		return
 	}
+	weapon, _ := protocol.EnemyRangedWeapon(enemy.kind)
+	pose := enemy.pose
+	from := g.renderDungeonWeaponPoint(rl.NewVector2(pose.AimFromX, pose.AimFromY))
+	target := g.renderDungeonWeaponPoint(rl.NewVector2(pose.AimX, pose.AimY))
+	drawSniperLaser(from, target, enemyCharge(pose, now, weapon.Windup.Milliseconds()))
+}
+
+func (g *game) drawDungeonEnemy(index int, enemy dungeonEnemyVisual, now int64, levelLabel string) {
+	position := enemy.position
+	if g.elevatedDungeon() {
+		position.Y -= protocol.EnemySpriteBottomOffset
+	}
+	shadow := rl.NewColor(22, 18, 30, 130)
+	attackPose := enemyMeleePose(enemy, now)
+	sprite := rl.Vector2Add(position, attackPose.offset)
+	if enemy.kind == protocol.EnemyMimic {
+		rl.DrawEllipse(int32(position.X), int32(position.Y+5), 14, 4, shadow)
+		drawDungeonTreasure(sprite, true)
+		drawEnemyHealth(position.X, position.Y-23, enemy.hp, enemy.maxHP, levelLabel)
+		return
+	}
+	texture := g.skeletonTexture
+	width, height := protocol.EnemySpriteDimensions(enemy.kind)
+	frame := 0
+	tint := dungeonEnemyColor(enemy.kind)
+	weapon, ranged := protocol.EnemyRangedWeapon(enemy.kind)
+	if enemy.kind == protocol.EnemySlime {
+		texture = g.slimeTexture
+		idleFrames := [...]int{0, 1, 2, 1}
+		tick := int(max(0, now) / 166 % int64(len(idleFrames)))
+		frame = idleFrames[(tick+index)%len(idleFrames)]
+	} else if ranged && enemy.pose.Aiming {
+		tint = rl.NewColor(255, 192, 154, 255)
+	}
+	source := rl.NewRectangle(float32(frame*width), 0, float32(width), float32(height))
+	rl.DrawEllipse(int32(position.X), int32(position.Y+5), 10, 4, shadow)
+	scaledWidth, scaledHeight := source.Width*protocol.EnemySpriteScale, source.Height*protocol.EnemySpriteScale
+	labelHeight := position.Y + protocol.EnemySpriteBottomOffset - scaledHeight - 5
+	if enemy.kind == protocol.EnemySlime {
+		scaledWidth *= 1 + .26*attackPose.charge - .12*attackPose.strike
+		scaledHeight *= 1 - .25*attackPose.charge + .3*attackPose.strike
+	}
+	destination := rl.NewRectangle(sprite.X, sprite.Y+protocol.EnemySpriteBottomOffset, scaledWidth, scaledHeight)
+	rl.DrawTexturePro(texture, source, destination, rl.NewVector2(scaledWidth/2, scaledHeight), attackPose.rotation, tint)
+	if ranged {
+		g.drawEnemyWeapon(enemy.position, enemy.pose, weapon, now)
+	} else if protocol.IsDungeonMage(enemy.kind) {
+		drawDungeonMageStaff(position, tint)
+	} else if enemy.kind == protocol.EnemySkeleton {
+		g.drawSkeletonStrikeWeapon(rl.NewVector2(sprite.X, sprite.Y-5), enemy.pose, attackPose)
+	}
+	drawEnemyHealth(position.X, labelHeight, enemy.hp, enemy.maxHP, levelLabel)
 }
 
 func dungeonEnemyColor(kind string) rl.Color {
@@ -110,23 +129,24 @@ func enemyCharge(pose protocol.DungeonEnemyState, now, windup int64) float32 {
 }
 
 func (g *game) drawEnemyWeapon(position rl.Vector2, pose protocol.DungeonEnemyState, weapon protocol.EnemyRangedStats, now int64) {
-	gripY := position.Y + protocol.ArcherGripY
-	if !g.canWalk(position.X, gripY) {
-		gripY = position.Y
+	grip := rl.NewVector2(position.X, position.Y+protocol.ArcherGripY)
+	if !g.worldUnobstructed(grip.X, grip.Y) {
+		grip = position
 	}
 	angle := 0.0
 	var progress float32
 	if pose.Aiming {
-		fromX, fromY := pose.AimFromX, pose.AimFromY
-		if fromX == 0 && fromY == 0 {
-			fromX, fromY = position.X, gripY
+		if pose.AimFromX != 0 || pose.AimFromY != 0 {
+			grip = rl.NewVector2(pose.AimFromX, pose.AimFromY)
 		}
-		gripY = fromY
-		angle = math.Atan2(float64(pose.AimY-fromY), float64(pose.AimX-fromX))
+		from := g.renderDungeonWeaponPoint(grip)
+		to := g.renderDungeonWeaponPoint(rl.NewVector2(pose.AimX, pose.AimY))
+		angle = math.Atan2(float64(to.Y-from.Y), float64(to.X-from.X))
 		progress = enemyCharge(pose, now, weapon.Windup.Milliseconds())
 	}
 	direction := rl.NewVector2(float32(math.Cos(angle)), float32(math.Sin(angle)))
-	hand := rl.NewVector2(position.X+10*direction.X, gripY)
+	hand := g.renderDungeonWeaponPoint(grip)
+	hand.X += 10 * direction.X
 	switch {
 	case weapon.Item == protocol.ItemBow && pose.Aiming:
 		drawDrawnBow(hand, direction, progress)

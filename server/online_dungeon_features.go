@@ -95,8 +95,9 @@ func (h *onlineHub) buyDungeonItem(player *onlinePlayer, message protocol.Messag
 	} else if dropQuantity == 0 {
 		combat.vitals.Potions++
 	}
+	player.recordDungeonInventory()
 	combat.coins -= price
-	now := time.Now()
+	now := room.dungeonTime(time.Now())
 	if dropQuantity > 0 {
 		point := room.dungeonDropPoint(combatTileCenter(tile), 17, 15)
 		room.dropDungeonItem(dropItem, dropQuantity, point, 0)
@@ -105,7 +106,7 @@ func (h *onlineHub) buyDungeonItem(player *onlinePlayer, message protocol.Messag
 			player.showError("Your potion is next to the stall")
 		}
 	} else {
-		player.sendCombat(room.combat.snapshot(), now)
+		player.sendCombat(room.dungeonCombatSnapshot(now), now)
 	}
 }
 
@@ -119,7 +120,7 @@ func (h *onlineHub) openDungeonChest(player *onlinePlayer, message protocol.Mess
 	if room.combat.chestOpened {
 		return
 	}
-	now := time.Now()
+	now := room.dungeonTime(time.Now())
 	room.combat.chestOpened = true
 	if room.combat.chestMimic {
 		for index, spawn := range room.dungeon.Enemies {
@@ -136,7 +137,7 @@ func (h *onlineHub) openDungeonChest(player *onlinePlayer, message protocol.Mess
 			break
 		}
 	} else {
-		room.dropDungeonChestRewards(tile, room.dungeonTime(now))
+		room.dropDungeonChestRewards(tile, now)
 	}
 	h.broadcastDungeonCombat(room, now)
 }

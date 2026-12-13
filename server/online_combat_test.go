@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"game/internal/dungeon"
 	"game/internal/protocol"
 
 	"github.com/gorilla/websocket"
@@ -55,22 +56,24 @@ func TestDungeonWallBlocksAllDamage(t *testing.T) {
 			{Tile: protocol.Tile{Column: 4, Row: 2}, Kind: protocol.EnemySkeleton},
 		},
 	}
-	room := &onlineRoom{dungeon: floor, combat: &dungeonCombat{enemyHP: []int{56}}}
+	room := &onlineRoom{dungeon: floor, combat: &dungeonCombat{
+		enemyHP: []int{56}, enemies: []dungeonEnemy{newDungeonEnemy(floor, floor.Enemies[0].Tile, 0)},
+	}}
 	from := combatTileCenter(protocol.Tile{Column: 2, Row: 2})
 	direction := combatPoint{x: 1}
-	reach := dungeonWallDistance(floor, from, direction, 200)
+	reach, _ := traceDungeonRay(floor.Walkable, from, direction, 200)
 	if reach != 8 {
 		t.Fatalf("the shot stops at %v, want the wall at 8", reach)
 	}
-	if target, _ := room.nearestProjectileEnemy(dungeonProjectile{from: from, direction: direction, reach: reach}); target >= 0 {
+	if target, _ := room.nearestProjectileEnemy(dungeonProjectile{from: from, direction: direction, reach: reach}, -1); target >= 0 {
 		t.Fatal("a shot hit an enemy through a wall")
 	}
 	weapon, _ := protocol.Weapon(protocol.ItemSword)
-	if _, hit := room.dungeonMelee(from, direction, weapon); hit {
+	if _, hit := room.dungeonMelee(from, direction, weapon, nil); hit {
 		t.Fatal("a melee attack hit an enemy through a wall")
 	}
-	if damage := room.dungeonContactDamage(combatPoint{47, 40}); damage != 0 || room.combat.enemyHP[0] != 56 {
-		t.Fatalf("the wall failed to prevent damage: player %d, enemy %d", damage, room.combat.enemyHP[0])
+	if room.dungeonEnemyCanStrike(0, combatPoint{47, 40}) || room.combat.enemyHP[0] != 56 {
+		t.Fatal("the wall failed to prevent damage")
 	}
 }
 
@@ -87,7 +90,7 @@ func TestDungeonMeleeHitsTheVisibleEnemyAtTheEdge(t *testing.T) {
 			room.combat.enemies[0].position = combatPoint{from.x + reach + 8, from.y}
 			room.combat.enemies[1].position = combatPoint{from.x + reach + 17, from.y}
 			fullHP := protocol.EnemyMaxHP(protocol.EnemySkeleton)
-			_, hit := room.dungeonMelee(from, combatPoint{x: 1}, weapon)
+			_, hit := room.dungeonMelee(from, combatPoint{x: 1}, weapon, nil)
 			if !hit || room.combat.enemyHP[0] != fullHP-weapon.Damage || room.combat.enemyHP[1] != fullHP {
 				t.Fatalf("expected one hit at the sprite edge and no hit beyond the sweep, HP %v", room.combat.enemyHP)
 			}
@@ -104,7 +107,7 @@ func TestDungeonMeleeHitsHeadOutsideTheFeetArc(t *testing.T) {
 	room.combat.enemies[1].position = combatPoint{47, 60}
 	weapon, _ := protocol.Weapon(protocol.ItemSword)
 	fullHP := protocol.EnemyMaxHP(protocol.EnemySkeleton)
-	_, hit := room.dungeonMelee(combatPoint{40, 20}, combatPoint{x: 1}, weapon)
+	_, hit := room.dungeonMelee(combatPoint{40, 20}, combatPoint{x: 1}, weapon, nil)
 	if !hit || room.combat.enemyHP[0] != fullHP-weapon.Damage || room.combat.enemyHP[1] != fullHP {
 		t.Fatalf("the swing should touch the first enemy's head and only transparent pixels of the second, HP %v", room.combat.enemyHP)
 	}
@@ -121,7 +124,7 @@ func TestDungeonMeleeClipsEachDirectionAtAWallCorner(t *testing.T) {
 	room.combat.enemies[1].position = combatPoint{95, 56}
 	weapon, _ := protocol.Weapon(protocol.ItemSword)
 	fullHP := protocol.EnemyMaxHP(protocol.EnemySkeleton)
-	sweep, hit := room.dungeonMelee(combatPoint{32, 56}, combatPoint{x: 1}, weapon)
+	sweep, hit := room.dungeonMelee(combatPoint{32, 56}, combatPoint{x: 1}, weapon, nil)
 	if !hit || room.combat.enemyHP[0] != fullHP-weapon.Damage || room.combat.enemyHP[1] != fullHP {
 		t.Fatalf("expected the sweep to reach only the exposed enemy, HP %v", room.combat.enemyHP)
 	}
@@ -137,7 +140,11 @@ func TestDungeonCombatSharesEnemyDamageAndRetainsVitals(t *testing.T) {
 	host, identity := onlineConnect(t, address, "Ada", "")
 	guest, peer := onlineConnect(t, address, "Jan", "")
 	lobby := onlineJoinRoom(t, host, identity.ID, guest, peer.ID)
-	sendOnline(t, host, protocol.Message{Action: "dungeon_enter", Room: lobby.Room})
+	// Use a repeatable encounter with a clear lane for the projectile.
+	floor := dungeon.GenerateForParty(123, 1, 2)
+	hub.mu.Lock()
+	hub.switchRoomWorld(hub.rooms[lobby.Room], protocol.DungeonWorld(1), floor)
+	hub.mu.Unlock()
 	first := readDungeonFloor(t, host, 1)
 	peerFirst := readDungeonFloor(t, guest, 1)
 	if !first.Combat.Valid(first.Dungeon) || first.Combat.Vitals != protocol.DefaultVitals() ||
@@ -189,12 +196,12 @@ func TestDungeonCombatSharesEnemyDamageAndRetainsVitals(t *testing.T) {
 
 	clearDungeonEncounterForTest(t, hub, first.Room, 0)
 	exit := combatTileCenter(first.Dungeon.Exit)
-	time.Sleep(messageInterval)
-	sendOnline(t, host, onlinePosition(first.Room, first.World, float32(exit.x), float32(exit.y), true))
-	readOnlineAction(t, host, "animation")
 	hub.mu.Lock()
-	hub.players[identity.ID].combat.vitals = protocol.DefaultVitals()
-	hub.players[identity.ID].combat.damage(protocol.MaxArmor+50, time.Now())
+	// This test skips the walk to the exit and exercises combat state across the transition.
+	player := hub.players[identity.ID]
+	player.position.X, player.position.Y = float32(exit.x), float32(exit.y)
+	player.combat.vitals = protocol.DefaultVitals()
+	player.combat.damage(protocol.MaxArmor+50, time.Now())
 	hub.mu.Unlock()
 	sendOnline(t, host, protocol.Message{
 		Action: protocol.ActionDungeonUse, Room: first.Room, World: first.World, Item: protocol.ItemHealingPotion,

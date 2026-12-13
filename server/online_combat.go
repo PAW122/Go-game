@@ -26,6 +26,7 @@ type dungeonCombat struct {
 	magic           dungeonMagic
 	crates          dungeonCrates
 	doors           dungeonDoors
+	obstacles       map[protocol.Tile]protocol.DungeonObstacleKind
 	timer           *time.Timer
 	projectiles     []dungeonProjectile
 	projectileTimer *time.Timer
@@ -39,6 +40,7 @@ type dungeonPlayerCombat struct {
 	nextDamage time.Time
 	nextArmor  time.Time
 	bowDrawAt  time.Time
+	lastHit    protocol.DungeonPlayerHit
 }
 
 func (r *onlineRoom) setDungeonCombat(floor *protocol.DungeonFloor) {
@@ -57,6 +59,7 @@ func (r *onlineRoom) setDungeonCombat(floor *protocol.DungeonFloor) {
 			enemies:    make([]dungeonEnemy, len(floor.Enemies)),
 			crates:     newDungeonCrates(floor.Crates),
 			doors:      newDungeonDoors(floor),
+			obstacles:  indexDungeonObstacles(floor.Obstacles),
 			chestMimic: rollDungeonMimic(floor),
 		}
 		for i, enemy := range floor.Enemies {
@@ -71,6 +74,10 @@ func (r *onlineRoom) setDungeonCombat(floor *protocol.DungeonFloor) {
 			member.combat = dungeonPlayerCombat{vitals: protocol.DefaultVitals()}
 		} else {
 			member.combat.bowDrawAt = time.Time{}
+			member.combat.lastHit = protocol.DungeonPlayerHit{}
+		}
+		if floor != nil {
+			member.recordDungeonInventory()
 		}
 	}
 }
@@ -109,15 +116,18 @@ func (h *onlineHub) scheduleDungeonCombat(room *onlineRoom) {
 			}
 			if !active {
 				active = true
+				meleeChanged := room.advanceDungeonMelee(now)
 				moved := room.advanceDungeonEnemies(dungeonCombatInterval)
 				rangedChanged := h.advanceDungeonRangedEnemies(room, now)
 				spellsChanged := h.advanceDungeonSpells(room, now)
-				roomChanged = roomChanged || moved || rangedChanged || spellsChanged
+				roomChanged = roomChanged || meleeChanged || moved || rangedChanged || spellsChanged
 			}
-			if member.tickDungeonVitals(now) {
+			if room.damagePlayerOnSpikes(member, member.position, now) {
+				roomChanged = true
+			} else if member.combat.recoverArmor(now) {
 				changedVitals = append(changedVitals, member)
-				h.stopDefeatedDungeonPlayer(member, now)
 			}
+			h.stopDefeatedDungeonPlayer(member, now)
 		}
 		if active && room.advanceDungeonCoins(dungeonCombatInterval) {
 			roomChanged = true
@@ -125,7 +135,7 @@ func (h *onlineHub) scheduleDungeonCombat(room *onlineRoom) {
 		if room.refreshDungeonDoors() || roomChanged {
 			h.broadcastDungeonCombat(room, now)
 		} else if len(changedVitals) > 0 {
-			shared := combat.snapshot()
+			shared := room.dungeonCombatSnapshot(now)
 			for _, member := range changedVitals {
 				member.sendCombat(shared, now)
 			}
@@ -135,19 +145,6 @@ func (h *onlineHub) scheduleDungeonCombat(room *onlineRoom) {
 		}
 	})
 	combat.timer = timer
-}
-
-func (p *onlinePlayer) tickDungeonVitals(now time.Time) bool {
-	if p.combat.vitals.HP == 0 {
-		return false
-	}
-	if p.position.ID != "" && !now.Before(p.combat.nextDamage) {
-		if damage := p.room.dungeonContactDamage(combatPoint{float64(p.position.X), float64(p.position.Y)}); damage != 0 {
-			p.combat.damage(damage, now)
-			return true
-		}
-	}
-	return p.combat.recoverArmor(now)
 }
 
 func (h *onlineHub) stopDefeatedDungeonPlayer(member *onlinePlayer, now time.Time) {
@@ -173,6 +170,13 @@ func (p *dungeonPlayerCombat) damage(damage int, now time.Time) {
 	if p.vitals.HP == 0 {
 		p.bowDrawAt = time.Time{}
 	}
+}
+
+func (p *onlinePlayer) takeDungeonDamage(damage int, from combatPoint, now time.Time) {
+	direction := combatDirection(from, combatPoint{float64(p.position.X), float64(p.position.Y)})
+	p.combat.damage(damage, now)
+	p.combat.lastHit = protocol.DungeonPlayerHit{PlayerID: p.id, At: now.UnixMilli(),
+		DX: float32(direction.x), DY: float32(direction.y)}
 }
 
 func (p *dungeonPlayerCombat) recoverArmor(now time.Time) bool {
@@ -211,6 +215,14 @@ func (c *dungeonCombat) snapshot() protocol.DungeonCombat {
 			positions[i].AimFromY = float32(enemy.aim.from.y)
 			positions[i].AimUntil = enemy.aim.fireAt.UnixMilli()
 		}
+		if alive && !enemy.melee.startedAt.IsZero() {
+			positions[i].MeleeStartedAt = enemy.melee.startedAt.UnixMilli()
+			positions[i].MeleeDX = float32(enemy.melee.direction.x)
+			positions[i].MeleeDY = float32(enemy.melee.direction.y)
+			if !enemy.melee.struckAt.IsZero() {
+				positions[i].MeleeStruckAt = enemy.melee.struckAt.UnixMilli()
+			}
+		}
 		if alive && enemy.pathLen > 0 {
 			if paths == nil {
 				paths = make([][]protocol.Tile, len(c.enemies))
@@ -228,6 +240,16 @@ func (c *dungeonCombat) snapshot() protocol.DungeonCombat {
 	}
 }
 
+func (r *onlineRoom) dungeonCombatSnapshot(now time.Time) protocol.DungeonCombat {
+	shared := r.combat.snapshot()
+	for _, member := range r.members {
+		if hit := member.combat.lastHit; hit.At != 0 && now.UnixMilli()-hit.At < protocol.DungeonPlayerHurtMillis {
+			shared.PlayerHits = append(shared.PlayerHits, hit)
+		}
+	}
+	return shared
+}
+
 func (p *onlinePlayer) combatSnapshot(shared protocol.DungeonCombat) *protocol.DungeonCombat {
 	shared.Vitals = p.combat.vitals
 	shared.Coins = p.combat.coins
@@ -239,11 +261,12 @@ func (p *onlinePlayer) sendCombat(shared protocol.DungeonCombat, now time.Time) 
 	p.send(protocol.Message{
 		Action: protocol.ActionDungeonCombat, Room: p.room.id, World: p.room.world,
 		Combat: p.combatSnapshot(shared), ServerTime: now.UnixMilli(),
+		Discoveries: p.dungeonDiscoverySnapshot(),
 	})
 }
 
 func (h *onlineHub) broadcastDungeonCombat(room *onlineRoom, now time.Time) {
-	shared := room.combat.snapshot()
+	shared := room.dungeonCombatSnapshot(now)
 	for _, member := range room.members {
 		member.sendCombat(shared, now)
 	}

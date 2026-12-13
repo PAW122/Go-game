@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"time"
 
 	"game/internal/protocol"
@@ -31,6 +32,7 @@ func (magic *dungeonMagic) snapshot() []protocol.DungeonSpell {
 	effects := make([]protocol.DungeonSpell, len(magic.effects))
 	for i, effect := range magic.effects {
 		effects[i] = effect.spell
+		effects[i].Targets = slices.Clone(effect.spell.Targets)
 	}
 	return effects
 }
@@ -50,21 +52,32 @@ func (h *onlineHub) advanceDungeonSpells(room *onlineRoom, now time.Time) bool {
 				break
 			}
 		}
-		target, visible := room.nearestVisibleEnemyTarget(enemy.position, targets, protocol.DungeonMageRange, enemy.home)
-		if !visible {
-			continue
-		}
 		switch kind {
 		case protocol.EnemyHealer:
-			if room.healDungeonAllies(index) {
-				magic.effects = append(magic.effects, dungeonSpellEffect{
-					spell: protocol.DungeonSpell{Kind: protocol.SpellHeal, X: float32(enemy.position.x), Y: float32(enemy.position.y), At: now.UnixMilli()},
-					home:  enemy.home, landed: true,
-				})
-				magic.nextCast[index] = now.Add(dungeonHealCooldown)
-				changed = true
+			engaged := slices.ContainsFunc(targets, func(target dungeonEnemyTarget) bool {
+				return room.dungeonTargetInRoom(enemy.home, target.position)
+			})
+			if !engaged {
+				continue
 			}
+			healed := room.healDungeonAllies(index)
+			if len(healed) == 0 {
+				continue
+			}
+			magic.effects = append(magic.effects, dungeonSpellEffect{
+				spell: protocol.DungeonSpell{
+					Kind: protocol.SpellHeal, X: float32(enemy.position.x), Y: float32(enemy.position.y),
+					At: now.UnixMilli(), Targets: healed,
+				},
+				home: enemy.home, landed: true,
+			})
+			magic.nextCast[index] = now.Add(dungeonHealCooldown)
+			changed = true
 		case protocol.EnemyMeteorMage:
+			target, visible := room.nearestVisibleEnemyTarget(enemy.position, targets, protocol.DungeonMageRange, enemy.home)
+			if !visible {
+				continue
+			}
 			magic.effects = append(magic.effects, dungeonSpellEffect{
 				spell: protocol.DungeonSpell{Kind: protocol.SpellMeteor, X: float32(target.position.x), Y: float32(target.position.y), At: now.Add(protocol.DungeonMeteorWindup).UnixMilli()},
 				home:  enemy.home,
@@ -76,10 +89,10 @@ func (h *onlineHub) advanceDungeonSpells(room *onlineRoom, now time.Time) bool {
 	return changed
 }
 
-func (r *onlineRoom) healDungeonAllies(caster int) bool {
+func (r *onlineRoom) healDungeonAllies(caster int) []int {
 	healer := r.combat.enemies[caster]
 	healAmount := r.dungeon.EnemyPower(dungeonHealAmount)
-	healed := false
+	var healed []int
 	for index, enemy := range r.combat.enemies {
 		hp := r.combat.enemyHP[index]
 		if index == caster || hp == 0 || enemy.home != healer.home {
@@ -92,7 +105,7 @@ func (r *onlineRoom) healDungeonAllies(caster int) bool {
 		maxHP := r.dungeon.EnemyMaxHP(r.dungeon.Enemies[index].Kind)
 		if hp < maxHP {
 			r.combat.enemyHP[index] = min(maxHP, hp+healAmount)
-			healed = true
+			healed = append(healed, index)
 		}
 	}
 	return healed
@@ -132,7 +145,7 @@ func (h *onlineHub) landDungeonMeteor(room *onlineRoom, effect dungeonSpellEffec
 		}
 		dx, dy := target.position.x-float64(effect.spell.X), target.position.y-float64(effect.spell.Y)
 		if dx*dx+dy*dy <= protocol.DungeonMeteorRadius*protocol.DungeonMeteorRadius {
-			player.combat.damage(damage, now)
+			player.takeDungeonDamage(damage, combatPoint{float64(effect.spell.X), float64(effect.spell.Y)}, now)
 			h.stopDefeatedDungeonPlayer(player, now)
 		}
 	}

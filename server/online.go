@@ -41,18 +41,19 @@ type onlineHub struct {
 }
 
 type onlinePlayer struct {
-	id, name, token    string
-	room               *onlineRoom
-	session            *onlineSession
-	expiration         *time.Timer
-	position           protocol.PlayerState
-	sequence           uint64
-	lastPosition       time.Time
-	lastDoorCorrection time.Time
-	lastInvite         time.Time
-	lastChat           time.Time
-	lastHeartbeat      time.Time
-	combat             dungeonPlayerCombat
+	id, name, token        string
+	room                   *onlineRoom
+	session                *onlineSession
+	expiration             *time.Timer
+	position               protocol.PlayerState
+	sequence               uint64
+	lastPosition           time.Time
+	lastPositionCorrection time.Time
+	lastInvite             time.Time
+	lastChat               time.Time
+	lastHeartbeat          time.Time
+	combat                 dungeonPlayerCombat
+	discoveries            protocol.DungeonDiscoveries
 }
 
 type onlineSession struct {
@@ -176,11 +177,12 @@ func (h *onlineHub) attach(session *onlineSession, hello protocol.Message) (*onl
 	}
 	player.session = session
 	player.lastHeartbeat = time.Time{}
-	player.lastDoorCorrection = time.Time{}
+	player.lastPositionCorrection = time.Time{}
 	player.combat.bowDrawAt = time.Time{}
 	now := time.Now()
 	initial := []protocol.Message{
-		{Action: "set_id", Version: protocol.OnlineVersion, ID: player.id, Name: player.name, Token: player.token, ServerTime: now.UnixMilli()},
+		{Action: "set_id", Version: protocol.OnlineVersion, ID: player.id, Name: player.name, Token: player.token,
+			ServerTime: now.UnixMilli(), Discoveries: player.dungeonDiscoverySnapshot()},
 	}
 	if player.room == nil {
 		initial = append(initial, h.roomMessage(nil, now))

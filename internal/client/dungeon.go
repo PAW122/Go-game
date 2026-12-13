@@ -74,8 +74,17 @@ func (g *game) enterDungeon(zone string, floor *protocol.DungeonFloor) {
 	spawn := dungeonSpawnTile(floor, g.spawnSlot())
 	if g.dungeonFloor == nil {
 		g.hotbarSlot = 0
+		g.itemCooldown = hotbarCooldown{}
 	}
 	g.dungeonFloor = floor
+	g.dungeonObstacles = nil
+	if len(floor.Obstacles) != 0 {
+		g.dungeonObstacles = make([]protocol.DungeonObstacleKind, len(floor.Tiles))
+		for _, obstacle := range floor.Obstacles {
+			tile := obstacle.Tile
+			g.dungeonObstacles[tile.Row*floor.Width+tile.Column] = obstacle.Kind
+		}
+	}
 	g.dungeonCrateIndex = nil
 	if len(floor.Crates) != 0 {
 		g.dungeonCrateIndex = make([]int, len(floor.Tiles))
@@ -84,14 +93,13 @@ func (g *game) enterDungeon(zone string, floor *protocol.DungeonFloor) {
 		}
 	}
 	g.dungeonDoorIndex = nil
+	g.dungeonGates = buildDungeonGateRuns(floor)
 	if len(floor.Doors) != 0 {
 		g.dungeonDoorIndex = make([]int, len(floor.Tiles))
 		for i, door := range floor.Doors {
 			g.dungeonDoorIndex[door.Tile.Row*floor.Width+door.Tile.Column] = i + 1
 		}
 	}
-	g.nextItemUse = time.Time{}
-	g.playerHurtUntil = time.Time{}
 	g.dungeonMap.reset(floor)
 	g.dungeonMap.discover(floor, spawn)
 	g.enterScene(zone, world, tileCenter(spawn.Column, spawn.Row))
@@ -100,6 +108,10 @@ func (g *game) enterDungeon(zone string, floor *protocol.DungeonFloor) {
 func dungeonSpawnTile(floor *protocol.DungeonFloor, slot int) protocol.Tile {
 	spaced := []protocol.Tile{floor.Spawn}
 	var nearby []protocol.Tile
+	obstacles := make(map[protocol.Tile]bool, len(floor.Obstacles))
+	for _, obstacle := range floor.Obstacles {
+		obstacles[obstacle.Tile] = true
+	}
 	// Generated floors reserve a 9×9 area. Prefer two-tile gaps between
 	// players, then use the intervening tiles if the party is larger.
 	for radius := 1; radius <= 4; radius++ {
@@ -109,7 +121,7 @@ func dungeonSpawnTile(floor *protocol.DungeonFloor, slot int) protocol.Tile {
 					continue
 				}
 				tile := protocol.Tile{Column: floor.Spawn.Column + column, Row: floor.Spawn.Row + row}
-				if !floor.Walkable(tile) || tile == floor.Exit {
+				if !floor.Walkable(tile) || tile == floor.Exit || obstacles[tile] {
 					continue
 				}
 				if column%2 == 0 && row%2 == 0 {
@@ -125,61 +137,15 @@ func dungeonSpawnTile(floor *protocol.DungeonFloor, slot int) protocol.Tile {
 }
 
 func (g *game) dungeonViewport() (rl.Vector2, rl.Vector2) {
-	return rl.GetScreenToWorld2D(rl.Vector2{}, g.camera),
-		rl.GetScreenToWorld2D(rl.NewVector2(float32(rl.GetScreenWidth()), float32(rl.GetScreenHeight())), g.camera)
-}
-
-func (g *game) drawDungeonTerrain() {
-	topLeft, bottomRight := g.dungeonViewport()
-	firstColumn, firstRow := max(0, int(topLeft.X/tileSize)), max(0, int(topLeft.Y/tileSize))
-	lastColumn := min(g.world.Width-1, int(bottomRight.X/tileSize))
-	lastRow := min(g.world.Height-1, int(bottomRight.Y/tileSize))
-
-	floorColors := [...]rl.Color{
-		rl.NewColor(88, 82, 102, 255), rl.NewColor(94, 88, 107, 255),
-		rl.NewColor(98, 91, 110, 255), rl.NewColor(90, 85, 104, 255),
+	topLeft := rl.GetScreenToWorld2D(rl.Vector2{}, g.camera)
+	bottomRight := rl.GetScreenToWorld2D(rl.NewVector2(float32(rl.GetScreenWidth()), float32(rl.GetScreenHeight())), g.camera)
+	if g.elevatedDungeon() {
+		// A wide or tall object can enter the view before its ground anchor does.
+		topLeft.X -= 64
+		bottomRight.X += 64
+		bottomRight.Y += 96
 	}
-	grout := rl.NewColor(77, 70, 88, 255)
-	shadow := rl.NewColor(56, 49, 68, 255)
-	wall := rl.NewColor(53, 48, 67, 255)
-	wallTop := rl.NewColor(122, 113, 137, 255)
-	castle := g.dungeonFloor.Layout == protocol.DungeonLayoutCastle
-	if castle {
-		floorColors = [...]rl.Color{
-			rl.NewColor(91, 100, 91, 255), rl.NewColor(96, 106, 98, 255),
-			rl.NewColor(103, 109, 97, 255), rl.NewColor(99, 105, 99, 255),
-		}
-		grout = rl.NewColor(72, 81, 75, 255)
-		shadow = rl.NewColor(49, 58, 52, 255)
-		wall = rl.NewColor(60, 69, 64, 255)
-		wallTop = rl.NewColor(125, 134, 117, 255)
-	}
-	for row := firstRow; row <= lastRow; row++ {
-		for column := firstColumn; column <= lastColumn; column++ {
-			x, y := int32(column*tileSize), int32(row*tileSize)
-			if g.world.Walkable(column, row) {
-				stoneColumn, verticalJoint := column, true
-				if castle {
-					// Castle flagstones span two tiles and stagger on every row.
-					stoneColumn = (column + row%2) / 2
-					verticalJoint = (column+row%2)%2 == 1
-				}
-				variation := uint64(g.dungeonFloor.Seed) ^ (uint64(stoneColumn) * 73856093) ^ (uint64(row) * 19349663)
-				rl.DrawRectangle(x, y, tileSize, tileSize, floorColors[variation%4])
-				rl.DrawRectangle(x, y+tileSize-1, tileSize, 1, grout)
-				if verticalJoint {
-					rl.DrawRectangle(x+tileSize-1, y, 1, tileSize, grout)
-				}
-				if !g.world.Walkable(column, row-1) {
-					rl.DrawRectangle(x, y, tileSize, 4, shadow)
-				}
-			} else if g.world.Walkable(column, row+1) || g.world.Walkable(column, row-1) ||
-				g.world.Walkable(column-1, row) || g.world.Walkable(column+1, row) {
-				rl.DrawRectangle(x, y, tileSize, tileSize, wall)
-				rl.DrawRectangle(x, y+3, tileSize, 3, wallTop)
-			}
-		}
-	}
+	return topLeft, bottomRight
 }
 
 func (g *game) drawDungeonLevel() {

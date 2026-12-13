@@ -1,6 +1,7 @@
 package server
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 		{Kind: protocol.EnemySlime, Tile: protocol.Tile{Column: 3, Row: 2}},
 		{Kind: protocol.EnemySlime, Tile: protocol.Tile{Column: 8, Row: 6}},
 		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 13, Row: 5}},
+		{Kind: protocol.EnemySkeleton, Tile: protocol.Tile{Column: 8, Row: 4}},
 	})
 	room.dungeon.Level = 3
 	room.setDungeonCombat(room.dungeon)
@@ -25,6 +27,7 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 	maxSkeleton := room.dungeon.EnemyMaxHP(protocol.EnemySkeleton)
 	maxArcher := room.dungeon.EnemyMaxHP(protocol.EnemyArcher)
 	hp := room.combat.enemyHP
+	hp[0]--
 	hp[1], hp[2], hp[3], hp[4], hp[5] = maxSkeleton-5, maxArcher-15, 5, 0, 10
 
 	setAITestPlayerTile(player, protocol.Tile{Column: 2, Row: 5})
@@ -32,15 +35,21 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 		t.Fatal("the healer cast while the player was still at the threshold")
 	}
 	setAITestPlayerTile(player, protocol.Tile{Column: 5, Row: 5})
-	if !hub.advanceDungeonSpells(room, now) || !slices.Equal(hp[1:], []int{maxSkeleton, maxArcher - 1, 5, 0, 10}) {
+	// Cover shields the healer from the player, while both wounded allies stay in range.
+	floor := room.dungeon
+	wall := 5*floor.Width + 6
+	floor.Tiles = floor.Tiles[:wall] + "#" + floor.Tiles[wall+1:]
+	if !hub.advanceDungeonSpells(room, now) || !slices.Equal(hp[1:], []int{maxSkeleton, maxArcher - 1, 5, 0, 10, maxSkeleton}) {
 		t.Fatalf("the healer did not heal only living nearby allies in its room: %v", hp)
 	}
 	spells := room.combat.magic.snapshot()
-	if len(spells) != 1 || spells[0].Kind != protocol.SpellHeal || spells[0].At != now.UnixMilli() {
-		t.Fatalf("expected a healing pulse at the time of the cast: %+v", spells)
+	if len(spells) != 1 || spells[0].Kind != protocol.SpellHeal || spells[0].At != now.UnixMilli() ||
+		!slices.Equal(spells[0].Targets, []int{1, 2}) {
+		t.Fatalf("expected a healing pulse with only the allies whose HP increased: %+v", spells)
 	}
 	spells[0].At++
-	if room.combat.magic.snapshot()[0].At != now.UnixMilli() {
+	spells[0].Targets[0] = 4
+	if saved := room.combat.magic.snapshot()[0]; saved.At != now.UnixMilli() || saved.Targets[0] != 1 {
 		t.Fatal("a snapshot must not mutate active spell state")
 	}
 	if !hub.advanceDungeonSpells(room, now.Add(protocol.DungeonHealEffectMillis*time.Millisecond)) || len(room.combat.magic.snapshot()) != 0 {
@@ -51,6 +60,9 @@ func TestDungeonHealerRestoresOnlyWoundedAlliesInItsRoom(t *testing.T) {
 	}
 	if !hub.advanceDungeonSpells(room, now.Add(dungeonHealCooldown)) || hp[2] != maxArcher {
 		t.Fatal("the healer did not cast again after cooldown")
+	}
+	if next := room.combat.magic.snapshot(); len(next) != 1 || !slices.Equal(next[0].Targets, []int{2}) {
+		t.Fatalf("the second heal did not record its sole wounded ally: %+v", next)
 	}
 }
 
@@ -79,7 +91,7 @@ func TestDungeonMeteorLocksItsLandingAndDamagesNearbyPlayersOnce(t *testing.T) {
 	impactAt := now.Add(protocol.DungeonMeteorWindup)
 	point := combatTileCenter(landing)
 	spell := protocol.DungeonSpell{Kind: protocol.SpellMeteor, X: float32(point.x), Y: float32(point.y), At: impactAt.UnixMilli()}
-	if got := room.combat.magic.snapshot(); !slices.Equal(got, []protocol.DungeonSpell{spell}) {
+	if got := room.combat.magic.snapshot(); len(got) != 1 || !reflect.DeepEqual(got[0], spell) {
 		t.Fatalf("meteor telegraphed the wrong landing point: %+v", got)
 	}
 	setAITestPlayerTile(player, protocol.Tile{Column: 6, Row: 2})
@@ -121,13 +133,13 @@ func TestOnlineDungeonMeteorSynchronizesWarningAndImpact(t *testing.T) {
 	hostWarning := readOnlineUntil(t, host, warning)
 	guestWarning := readOnlineUntil(t, guest, warning)
 	spell := hostWarning.Combat.Spells[0]
-	if spell != guestWarning.Combat.Spells[0] || spell.At <= hostWarning.ServerTime ||
+	if !reflect.DeepEqual(spell, guestWarning.Combat.Spells[0]) || spell.At <= hostWarning.ServerTime ||
 		spell.X != float32(target.x) || spell.Y != float32(target.y) || !hostWarning.Combat.Valid(first.Dungeon) {
 		t.Fatalf("meteor warning did not synchronize: %+v vs %+v", hostWarning.Combat.Spells, guestWarning.Combat.Spells)
 	}
 
 	impact := func(message protocol.Message) bool {
-		return warning(message) && message.ServerTime >= spell.At && message.Combat.Spells[0] == spell
+		return warning(message) && message.ServerTime >= spell.At && reflect.DeepEqual(message.Combat.Spells[0], spell)
 	}
 	hostImpact := readOnlineUntil(t, host, impact)
 	guestImpact := readOnlineUntil(t, guest, impact)
